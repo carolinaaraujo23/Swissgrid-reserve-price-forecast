@@ -6,7 +6,6 @@ import pandas as pd
 @dataclass
 class LeakageSafeLag:
     """Add y_lag1: the y of the most recent KNOWN auction of the same series.
-
     "Known" means avail <= gc of the auction to predict, so auctions closing
     in the same sitting never see each other (avail = gc + 2h).
     No-buy auctions (y NaN) are skipped: the lag is the last auction with a price.

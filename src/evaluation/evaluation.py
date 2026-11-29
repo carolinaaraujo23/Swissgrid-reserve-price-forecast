@@ -67,9 +67,6 @@ class Metrics:
     @staticmethod
     def coverage(y_true, lo, hi) -> float:
         """Share of y_true inside [lo, hi].
-
-        Target 0.80 for p10-p90: below, the model is overconfident;
-        above, its intervals are too wide.
         """
         y_true, lo, hi = np.asarray(y_true), np.asarray(lo), np.asarray(hi)
         return float(np.mean((y_true >= lo) & (y_true <= hi)))
@@ -81,32 +78,37 @@ class Metrics:
 
 @dataclass
 class WalkForwardSplitter:
-    """Walk-forward split: one test period of length `freq` at a time,
-    starting at `start_test`.
-
+    """Walk-forward split: one test period of length freq at a time,
+    starting at start_test
     train = auctions whose result is known before the period starts (avail < start)
-    test  = auctions whose gate closure falls inside the period
+    test  = auctions whose gate closure falls inside the period : gc in [p_start, p_end[
     Train may contain no-buy auctions (y NaN); drop them before fitting.
     """
-
+    # constructor
     start_test: str = "2025-01-01"
-    end_test: str | None = None  # None = until the last gate closure in df
+    # str type or Nonetype with None= until the last gate closure in df
+    end_test: str | None = None
     freq: str = "M"              # "M" monthly, "W" weekly, "Q" quarterly
     avail_col: str = "avail"     # time from which the auction result is known
     gc_col: str = "gc"           # gate closure time (UTC)
 
     def splits(self, df: pd.DataFrame) -> Iterator[tuple[pd.DataFrame, pd.DataFrame]]:
-        """Yield (train, test) for each test period."""
+        """Yield (train, test) for each test period, is a generator function, use in loop or w/ next()"""
         t0 = _to_utc(self.start_test)
-        t_end = _to_utc(self.end_test) if self.end_test else df[self.gc_col].max()
+        # None= until the last gate closure in df
+        t_end = _to_utc(
+            self.end_test) if self.end_test else df[self.gc_col].max()
 
         for period in pd.period_range(t0, t_end, freq=self.freq):
             p_start = period.start_time.tz_localize("UTC")
             # next period's start, with a strict "<" below: avoids 23:59:59.999999999
             p_end = (period + 1).start_time.tz_localize("UTC")
 
+            # results published before start of test
             train = df.loc[df[self.avail_col] < p_start]
-            test = df.loc[(df[self.gc_col] >= p_start) & (df[self.gc_col] < p_end)]
+            # all auctions with gc in [p_start, p_end[
+            test = df.loc[(df[self.gc_col] >= p_start)
+                          & (df[self.gc_col] < p_end)]
 
             if test.empty:
                 continue
@@ -119,13 +121,15 @@ class WalkForwardSplitter:
 
 @dataclass
 class EvaluationRow:
-    """One row of the evaluation report, per (model, freq, direction)."""
+    """standard return type :1 row of the evaluation report, per (model, freq, direction), follows the rules in PREDICTION_CONTRACT.md """
+    # mandatory
     model: str
     freq: str
     direction: str
     n: int
     mae: float
     rmse: float
+    # optinal
     pinball_q10: float | None = None
     pinball_q50: float | None = None
     pinball_q90: float | None = None
@@ -135,11 +139,8 @@ class EvaluationRow:
 @dataclass
 class Evaluator:
     """Score prediction files against the auction table.
-
-    `actuals` is the table from src.data.data.build_auctions, with at least
-    auction_id, y (log10 marginal price, NaN for no-buy auctions), freq,
-    direction and gc.
-
+    actuals is the table from build_auctions(), with at least
+    auction_id, y , freq,direction and gc.
     No-buy auctions (y NaN) are not scored. Every other auction of the test
     period [start_test, end_test] must have a prediction: missing ones raise
     an error, unless allow_missing=True.
@@ -148,40 +149,47 @@ class Evaluator:
     actuals: pd.DataFrame
     start_test: str = "2025-01-01"
     end_test: str | None = None  # None = until the end of the data
-    group_cols: tuple[str, ...] = ("freq", "direction")
+    group_cols: tuple[str, ...] = ("freq", "direction")  # for group by
     allow_missing: bool = False
 
     def _scorable(self) -> pd.DataFrame:
+        "keeps an auction if : 1) it has a price and closes after the test's start"
+        "if you give an end date, it is included"
         a = self.actuals
         mask = a["y"].notna() & (a["gc"] >= _to_utc(self.start_test))
         if self.end_test:
-            mask &= a["gc"] < _to_utc(self.end_test)
+            mask &= a["gc"] <= _to_utc(self.end_test)
         return a.loc[mask]
 
     def _merge(self, preds: pd.DataFrame) -> pd.DataFrame:
-        missing_cols = {"auction_id", "marginal_price_pred", "model"} - set(preds.columns)
+        missing_cols = {"auction_id", "marginal_price_pred",
+                        "model"} - set(preds.columns)
         if missing_cols:
             raise ValueError(f"missing columns in preds: {missing_cols}")
 
         p = preds.copy()
         p["log10_pred"] = np.log10(p["marginal_price_pred"].astype(float))
+        # don't always have q10 and q90
         if {"marginal_price_p10", "marginal_price_p90"}.issubset(p.columns):
             p["log10_p10"] = np.log10(p["marginal_price_p10"].astype(float))
             p["log10_p90"] = np.log10(p["marginal_price_p90"].astype(float))
 
-        scorable = self._scorable()
-        if not self.allow_missing:
-            for model, g in p.groupby("model"):
+        scorable = self._scorable()  # index not reinitialized
+        if not self.allow_missing: # if no missing predictions
+            for model, g in p.groupby("model"): #see if all auctions are accounted for in each model
                 missing = ~scorable["auction_id"].isin(g["auction_id"])
                 if missing.any():
-                    examples = scorable.loc[missing, "auction_id"].head(5).tolist()
+                    examples = scorable.loc[missing,
+                                            "auction_id"].head(5).tolist() #first 5 auctions missing 
                     raise ValueError(
                         f"model {model!r}: {missing.sum()} of {len(scorable)} scorable "
                         f"test auctions have no prediction (e.g. {examples}). "
                         "Pass allow_missing=True to score a partial file."
                     )
 
-        merged = scorable.merge(p, on="auction_id", how="inner", suffixes=("", "_pred"))
+        merged = scorable.merge(
+            p, on="auction_id", how="inner", suffixes=("", "_pred"))
+        # if several models, duplicate lines of scorable according to # of models
         if merged.empty:
             raise ValueError(
                 "no auction left after the merge: check the test period and auction_id"
@@ -189,11 +197,13 @@ class Evaluator:
         return merged
 
     def evaluate(self, preds: pd.DataFrame) -> pd.DataFrame:
-        """Return one row per (model, freq, direction)."""
+        """Return one row per (model, freq, direction)
+        use this version when several models are stacked in the same DataFrame.
+        preds must contain a 'model' column to distinguish them"""
         m = self._merge(preds)
         rows: list[EvaluationRow] = []
 
-        for (model, freq, direction), g in m.groupby(["model", *self.group_cols]):
+        for (model, freq, direction), g in m.groupby(["model", *self.group_cols]): #defaut :["model", "freq", "direction"]
             y = g["y"].to_numpy()
             y_hat = g["log10_pred"].to_numpy()
             row = EvaluationRow(
@@ -202,18 +212,23 @@ class Evaluator:
                 rmse=Metrics.rmse(y, y_hat),
             )
             if "log10_p10" in g.columns and "log10_p90" in g.columns:
-                row.pinball_q10 = Metrics.pinball(y, g["log10_p10"].to_numpy(), 0.1)
+                row.pinball_q10 = Metrics.pinball(
+                    y, g["log10_p10"].to_numpy(), 0.1)
                 row.pinball_q50 = Metrics.pinball(y, y_hat, 0.5)
-                row.pinball_q90 = Metrics.pinball(y, g["log10_p90"].to_numpy(), 0.9)
+                row.pinball_q90 = Metrics.pinball(
+                    y, g["log10_p90"].to_numpy(), 0.9)
                 row.coverage_80 = Metrics.coverage(
                     y, g["log10_p10"].to_numpy(), g["log10_p90"].to_numpy()
                 )
             rows.append(row)
 
-        return pd.DataFrame([r.__dict__ for r in rows])
+        return pd.DataFrame([r.__dict__ for r in rows]) #to list[dicts] to Df
 
     def evaluate_many(self, preds_by_model: dict[str, pd.DataFrame]) -> pd.DataFrame:
-        """Score several models at once (key = model name)."""
+        """Score several models at once (key = model name).
+        use this version when each model's predictions live in a separate
+        DataFrame. The dict key is used as the model name and overrides any
+        existing 'model' column in the provided DataFrames."""
         reports = []
         for name, preds in preds_by_model.items():
             p = preds.copy()
@@ -228,7 +243,7 @@ class Evaluator:
 
 @dataclass
 class PredictionValidator:
-    """Check that a prediction file follows the contract."""
+    """does rediction file follows the contract?"""
 
     required: tuple[str, ...] = ("auction_id", "marginal_price_pred", "model")
     recommended: tuple[str, ...] = ("marginal_price_p10", "marginal_price_p90")
@@ -239,17 +254,16 @@ class PredictionValidator:
         preds: str | pd.DataFrame,
         expected_ids: Iterable[str] | None = None,
     ) -> None:
-        """Raise ValueError if the file breaks the contract.
-
+        """raise ValueErr if breaks the contract
         preds: path to a .parquet / .csv file, or a DataFrame.
-        expected_ids: auction_id of every test auction (no-buy included);
-            if given, each one must have exactly one prediction.
+        expected_ids: auction_id of every test auction (no-buy included);if given, each one must have exactly one prediction.
         """
         if isinstance(preds, pd.DataFrame):
             df, name = preds, "predictions"
         else:
             name = str(preds)
-            df = pd.read_parquet(name) if name.endswith(".parquet") else pd.read_csv(name)
+            df = pd.read_parquet(name) if name.endswith(
+                ".parquet") else pd.read_csv(name)
 
         for c in cls.required:
             if c not in df.columns:
@@ -260,7 +274,8 @@ class PredictionValidator:
         if (df["marginal_price_pred"] <= 0).any():
             raise ValueError("marginal_price_pred <= 0")
         if df["auction_id"].duplicated().any():
-            dup = df.loc[df["auction_id"].duplicated(), "auction_id"].unique()[:5]
+            dup = df.loc[df["auction_id"].duplicated(), "auction_id"].unique()[
+                :5]
             raise ValueError(f"duplicated auction_id (e.g. {list(dup)})")
 
         if all(c in df.columns for c in cls.recommended):

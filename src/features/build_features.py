@@ -9,9 +9,10 @@ WEEKLY_FEATURES = ["weekly_lag1", "weekly_gap"]
 
 OTHER_DIRECTION = {"upwards": "downwards", "downwards": "upwards"}
 
- 
+
 def build_history(auctions, n_lags=3, ratio_lags=0):
-    cols = ["auction_id", "series", "avail", "y"] + (["supply_ratio"] if ratio_lags else [])
+    cols = ["auction_id", "series", "avail", "y"] + \
+        (["supply_ratio"] if ratio_lags else [])
     history = auctions.loc[auctions["y"].notna(), cols].copy()
     history = history.sort_values(["series", "avail"])
 
@@ -21,7 +22,8 @@ def build_history(auctions, n_lags=3, ratio_lags=0):
     if ratio_lags:
         history["log_ratio"] = np.log10(history["supply_ratio"])
         for i in range(ratio_lags):
-            history[f"ratio_lag{i + 1}"] = history.groupby("series")["log_ratio"].shift(i)
+            history[f"ratio_lag{i + 1}"] = history.groupby("series")[
+                "log_ratio"].shift(i)
         history = history.drop(columns=["supply_ratio", "log_ratio"])
 
     return history.drop(columns="y")
@@ -29,10 +31,11 @@ def build_history(auctions, n_lags=3, ratio_lags=0):
 
 def build_features(auctions, n_lags=3, ratio_lags=0):
     history = build_history(auctions, n_lags, ratio_lags)
-    history = history.rename(columns={"auction_id": "h_auction_id", "avail": "h_avail"})
+    history = history.rename(
+        columns={"auction_id": "h_auction_id", "avail": "h_avail"})
     targets = auctions.sort_values("gc")
     history = history.sort_values("h_avail")
- 
+
     features = pd.merge_asof(
         targets,
         history,
@@ -42,28 +45,32 @@ def build_features(auctions, n_lags=3, ratio_lags=0):
         direction="backward",
         allow_exact_matches=True,
     )
- 
+
     return features
- 
- 
+
+
 if __name__ == "__main__":
     from src.data.data import build_auctions
 
     auctions = build_auctions(product="mFRR")
     auctions = auctions[~auctions["auction_id"].str.contains("KORR")]
     features = build_features(auctions)
-    print(features[["auction_id", "series", "gc", "lag1", "lag2", "lag3", "h_auction_id", "h_avail"]].head(8))
+    print(features[["auction_id", "series", "gc", "lag1",
+          "lag2", "lag3", "h_auction_id", "h_avail"]].head(8))
     ok = features["h_avail"].isna() | (features["h_avail"] <= features["gc"])
     print("no future data:", ok.all())
-    print("no self-reference:", (features["h_auction_id"] != features["auction_id"]).all())
- 
+    print("no self-reference:",
+          (features["h_auction_id"] != features["auction_id"]).all())
+
+
 def add_model_features(features):
     out = features.copy()
     block = out["series"].str.split("|").str[-1]
     out = out.join(pd.get_dummies(block, prefix="block", dtype=int))
     if "day_type" in out:
-        out = out.join(pd.get_dummies(out["day_type"], prefix="daytype", dtype=int))
-    return out.drop(columns=["block_week", "daytype_week"], errors="ignore")
+        out = out.join(pd.get_dummies(
+            out["day_type"], prefix="daytype", dtype=int))
+    return out
 
 
 def add_lag_features(features):
@@ -83,7 +90,8 @@ def _series_parts(df):
 def _attach_last_price(features, auctions, target_key, history_key, name):
     history = auctions.loc[auctions["y"].notna()].copy()
     history["key"] = history_key(history)
-    history = history[["key", "avail", "y"]].rename(columns={"avail": "_h_avail", "y": name})
+    history = history[["key", "avail", "y"]].rename(
+        columns={"avail": "_h_avail", "y": name})
     history = history.dropna(subset=["key"]).sort_values("_h_avail")
 
     out = features.copy()
@@ -105,7 +113,8 @@ def add_other_direction_features(features, auctions):
         freq, direction, block = _series_parts(df)
         return freq + "|" + direction.map(OTHER_DIRECTION) + "|" + block
 
-    out = _attach_last_price(features, auctions, target_key, lambda df: df["series"], "other_lag1")
+    out = _attach_last_price(
+        features, auctions, target_key, lambda df: df["series"], "other_lag1")
     out["other_gap"] = out["other_lag1"] - out["lag1"]
     return out
 
@@ -113,11 +122,12 @@ def add_other_direction_features(features, auctions):
 def add_weekly_features(features, auctions):
     def history_key(df):
         freq, direction, _ = _series_parts(df)
-        return direction.where(freq == "weekly")   
+        return direction.where(freq == "weekly")
 
     def target_key(df):
         return _series_parts(df)[1]
 
-    out = _attach_last_price(features, auctions, target_key, history_key, "weekly_lag1")
+    out = _attach_last_price(
+        features, auctions, target_key, history_key, "weekly_lag1")
     out["weekly_gap"] = out["weekly_lag1"] - out["lag1"]
     return out
