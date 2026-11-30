@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 
 from src.features.build_features import (
-    LAG_FEATURES, ROLLING_FEATURES, GAP_FEATURES, add_lag_features, add_model_features,
-    add_other_direction_features, add_weekly_features, build_features,
+    AWARDED_FEATURES, LAG_FEATURES, ROLLING_FEATURES, GAP_FEATURES, add_awarded_features, add_lag_features,
+    add_model_features, add_other_direction_features, add_weekly_features, build_features,
 )
 from src.models.ridge import model_feature_columns, walk_forward_ridge
 
@@ -304,3 +304,64 @@ def test_cross_series_features_do_not_change_when_future_is_perturbed():
     past = before["gc"] <= t
     pd.testing.assert_frame_equal(before.loc[past, cols], after.loc[past, cols].loc[before.loc[past].index])
     assert not before.loc[~past, "other_lag1"].equals(after.loc[~past, "other_lag1"])
+
+
+def with_awarded(auctions, awarded):
+    out = auctions.copy()
+    out["awarded"] = out["auction_id"].map(awarded)
+    return out
+
+
+def test_awarded_includes_no_buy_auctions():
+    auctions = with_awarded(make_auctions([
+        ("H", "upwards", "2024-03-01 10:00", 100.0),         # bought 50 MW
+        ("N", "upwards", "2024-03-08 10:00", np.nan),        # no buy: 0 MW, no price
+        ("A", "upwards", "2024-03-15 10:00", 10.0),
+    ]), {"H": 50, "N": 0, "A": 80})
+    f = add_awarded_features(build_features(auctions), auctions).set_index("auction_id")
+    assert f.loc["A", "awarded_last"] == 0                   # from N, although N has no price
+    assert np.isclose(f.loc["A", "lag1"], 2.0)               # the price lag still skips N (log10(100))
+    assert f.loc["N", "awarded_last"] == 50                  # from H
+    assert np.isnan(f.loc["H", "awarded_last"])              # nothing published before H
+
+
+def test_awarded_never_uses_the_auction_itself_or_same_sitting():
+    auctions = with_awarded(make_auctions([
+        ("H",      "upwards",   "2024-03-01 10:00", 100.0),
+        ("A_up",   "upwards",   "2024-03-08 10:00", 10.0),
+        ("A_down", "downwards", "2024-03-08 10:00", 10.0),
+    ]), {"H": 50, "A_up": 80, "A_down": 90})
+    f = add_awarded_features(build_features(auctions), auctions).set_index("auction_id")
+    assert f.loc["A_up", "awarded_last"] == 50               # H, not its own 80
+    assert np.isnan(f.loc["A_down", "awarded_last"])         # no earlier downwards auction
+
+
+def test_weekly_awarded_for_daily_auctions():
+    auctions = with_awarded(as_daily(make_auctions([
+        ("W1", "upwards",   "2024-03-01 10:00", 1000.0),     # weekly, visible
+        ("W2", "upwards",   "2024-03-05 10:00", 1000.0),     # weekly, closes after D: not visible
+        ("Wd", "downwards", "2024-03-01 10:00", 1000.0),     # other direction: ignored
+        ("D0", "upwards",   "2024-03-02 10:00", np.nan),     # daily, no buy
+        ("D",  "upwards",   "2024-03-04 10:00", 20.0),       # daily
+    ]), ids=["D0", "D"]), {"W1": 500, "W2": 300, "Wd": 400, "D0": 0, "D": 30})
+    f = add_awarded_features(build_features(auctions), auctions).set_index("auction_id")
+    assert f.loc["D", "weekly_awarded_last"] == 500          # from W1
+    assert f.loc["D", "awarded_last"] == 0                   # from D0 (same daily series)
+    assert f.loc["W2", "weekly_awarded_last"] == 500         # weekly auctions: their own series
+
+
+def test_awarded_features_do_not_change_when_future_is_perturbed():
+    auctions = make_weekly_auctions(n_weeks=12)
+    auctions["awarded"] = np.arange(len(auctions)) * 10
+    t = pd.Timestamp("2024-02-13 12:00", tz="UTC")
+    perturbed = auctions.copy()
+    perturbed.loc[perturbed["avail"] > t, "awarded"] += 1000
+
+    def run(a):
+        return add_awarded_features(build_features(a), a).set_index("auction_id")
+
+    before, after = run(auctions), run(perturbed)
+    past = before["gc"] <= t
+    pd.testing.assert_frame_equal(before.loc[past, AWARDED_FEATURES],
+                                  after.loc[before.loc[past].index, AWARDED_FEATURES])
+    assert not before.loc[~past, "awarded_last"].equals(after.loc[before.loc[~past].index, "awarded_last"])

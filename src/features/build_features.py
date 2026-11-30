@@ -11,6 +11,7 @@ WEEKLY_FEATURES = ["weekly_lag1", "weekly_gap"]
 GAP_FEATURES = ["gap_mean7", "gap_mean30", "gap_roll_mean7_30"]
 CALENDAR_FEATURES = ["month", "day_of_week", "holiday_share"]
 CALENDAR_FEATURES2 = ["day_of_week", "month"]
+AWARDED_FEATURES = ["awarded_last", "weekly_awarded_last"]
 
 OTHER_DIRECTION = {"upwards": "downwards", "downwards": "upwards"}
 
@@ -49,7 +50,6 @@ def build_history(auctions, n_lags=3, ratio_lags=0):
 
 
 def build_features(auctions, n_lags=3, ratio_lags=0):
-    "For each auction, "
     history = build_history(auctions, n_lags, ratio_lags)
     history = history.rename(
         columns={"auction_id": "h_auction_id", "avail": "h_avail"})
@@ -99,11 +99,15 @@ def _series_parts(df):
     return parts.str[0], parts.str[1], parts.str[2]
 
 
-def _attach_last_price(features, auctions, target_key, history_key, name):
-    history = auctions.loc[auctions["y"].notna()].copy()
+def _attach_last_price(features, auctions, target_key, history_key, name, value="y", priced_only=True):
+    """Attach value of the last auction published (avail <= gc) with the same key.
+    priced_only=False also uses the no-buy auctions (y = NaN), e.g. for awarded = 0.
+    value can be either "y" the marginal price or "awarded " """
+    history = auctions.loc[auctions["y"].notna()] if priced_only else auctions
+    history = history.copy()
     history["key"] = history_key(history)
-    history = history[["key", "avail", "y"]].rename(
-        columns={"avail": "_h_avail", "y": name})
+    history = history[["key", "avail", value]].rename(
+        columns={"avail": "_h_avail", value: name})
     history = history.dropna(subset=["key"]).sort_values("_h_avail")
 
     out = features.copy()
@@ -143,6 +147,26 @@ def add_weekly_features(features, auctions):
         features, auctions, target_key, history_key, "weekly_lag1")
     out["weekly_gap"] = out["weekly_lag1"] - out["lag1"]
     return out
+
+
+def add_awarded_features(features, auctions):
+    """Quantity bought (MW) by Swissgrid in the last published auctions, no-buy auctions included (0 MW).
+    awarded_last:        last auction of the same series
+    weekly_awarded_last: last weekly auction of the same direction (when the weekly auction buys
+                         everything, the daily auctions of the week buy nothing, as in 2024)
+    """
+    out = _attach_last_price(features, auctions, lambda df: df["series"], lambda df: df["series"],
+                             "awarded_last", value="awarded", priced_only=False)
+
+    def history_key(df):
+        freq, direction, _ = _series_parts(df)
+        return direction.where(freq == "weekly")
+
+    def target_key(df):
+        return _series_parts(df)[1]
+
+    return _attach_last_price(out, auctions, target_key, history_key,
+                              "weekly_awarded_last", value="awarded", priced_only=False)
 
 
 if __name__ == "__main__":
