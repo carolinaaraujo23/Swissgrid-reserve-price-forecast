@@ -137,6 +137,45 @@ On the mFRR test period (2025-01-01 → end of data), every auction has a known 
 
 A MAE of 0.15 in log10 means a typical error by a factor 10^0.15 ≈ 1.4. Every model must report its scores next to these.
 
+## Models
+
+**[`notebooks/models_overview.ipynb`](notebooks/models_overview.ipynb) describes every model**: inputs,
+hyperparameters, training, validation rules, metrics and the choices made. Start there.
+
+All choices are made on the **validation period 2022–2024** with the same monthly walk-forward as the test;
+2025 is kept for the final evaluation. A change is kept only if it lowers the mean pinball loss
+(q10, q50, q90), is better in at least 3 of the 4 `freq × direction` groups and does not lower the bidding
+revenue.
+
+| model | code | role |
+|---|---|---|
+| `baseline` | `src/models/baseline.py` | last known price of the same series |
+| `ridge_allfeats_delta` | `src/models/ridge.py` | linear reference: lags + block / day-type one-hots, target y − lag1 |
+| **`lgbm_calendar2`** | `src/models/lgbm.py` | **final model**: LightGBM quantile (p10, p50, p90), target y − lag1, inputs: lags, one-hots, lag features, other-direction features, `day_of_week`, `month` |
+
+```bash
+uv run python -m src.models.ridge                  # ridge_allfeats_delta (or name variants as arguments)
+uv run python -m src.models.lgbm lgbm_calendar2    # final model; without argument: every variant of __main__
+```
+
+Both write `results/predictions_<model>.parquet` and `results/metrics_<model>.parquet` for the test period.
+
+The features are built in `src/features/build_features.py` (prices of the past auctions, calendar,
+awarded quantities) and `src/features/external.py` (day-ahead prices, reservoir levels), always with
+`avail <= gc`. Each feature group is a constant (`LAG_FEATURES`, `OTHER_DIRECTION_FEATURES`,
+`CALENDAR_FEATURES2`, …) added to the model inputs.
+
+| notebook | content |
+|---|---|
+| `ridge.ipynb` | Ridge variants; bid quantile |
+| `lgbm.ipynb` | LightGBM vs Ridge vs baseline; inputs from the prices (§ 7–8); final model; bid quantile (p20 daily, p10 weekly) |
+| `lgbm_tuning.ipynb` | hyperparameters, recent-sample weighting, training window (all kept at default) |
+| `lgbm_external.ipynb` | day-ahead prices and reservoir levels (not kept) |
+| `lgbm_orderbook.ipynb` | awarded quantities of the past auctions (not kept) |
+
+`src/models/tuning.py` holds the tuning and bidding helpers; `walk_forward_lgbm_many` (`lgbm.py`) runs
+several walk-forwards at the same time.
+
 ## Tests
 
 ```bash
@@ -149,7 +188,11 @@ uv run pytest tests/test_leakage.py        # one file
 | `test_data.py` | auction table against the statement counts, duplicates, UTC, no-buy handling, series keys |
 | `test_evaluation.py` | metrics, walk-forward boundaries, evaluator and validator on hand-made tables |
 | `test_leakage.py` | `LeakageSafeLag` on the statement's edge cases (same sitting, Monday/Tuesday, exact 2-hour boundary, same series only) and on real data (shuffling or deleting the future does not change past lags) |
-| `test_features.py` | `build_features` and the Ridge prototype |
+| `test_baseline.py` | baseline forecast, prediction contract, future perturbation |
+| `test_features.py` | price lags, lag / rolling / calendar / cross-series / awarded features: values, same sitting, no self-reference, future perturbation; Ridge |
+| `test_external.py` | day-ahead and reservoir publication times, future perturbation |
+| `test_lgbm.py` | LightGBM: no quantile crossing, tree grid, weighting, training window, future perturbation |
+| `test_tuning.py` | tuning factory, pay-as-bid rules, bidding summary, `summarise` |
 
 Tests that need the raw data are skipped when `data/raw/offers` is missing.
 
@@ -161,10 +204,10 @@ data/
   processed/      derived tables, rebuilt by code (git-ignored)
 src/
   data/           data.py: auction table and target (team convention)
-  features/       lags.py: leakage-safe lag; build_features.py: Ridge prototype features
+  features/       lags.py: leakage-safe lag; build_features.py: model features; external.py: day-ahead, reservoirs
   evaluation/     evaluation.py: walk-forward splits, metrics, evaluator, validator
-  models/         baseline.py, ridge.py
-notebooks/        exploration (EDA, Ridge prototype); import code from src/
+  models/         baseline.py, ridge.py, lgbm.py, tuning.py
+notebooks/        exploration (EDA) and model notebooks (see models_overview.ipynb); import code from src/
 tests/            unit tests (pytest)
 results/          prediction files and metric tables; PREDICTION_CONTRACT.md
 figures/          plots
