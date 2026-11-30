@@ -10,10 +10,9 @@ from src.evaluation import Evaluator, PredictionValidator, WalkForwardSplitter
 
 import sys
 from src.data.data import ROOT, build_auctions
-from src.features.build_features import add_model_features, build_features
+from src.features.build_features import add_model_features, build_features, lag_columns
 
 FEATURES = ["lag1", "lag2", "lag3"]
-LAGS = ["lag1", "lag2", "lag3"]
 GROUP_COLS = ["freq", "direction"]      
 MODEL_NAME = "ridge_lags3"
 TEST_START = "2025-01-01"
@@ -30,7 +29,7 @@ def prepare_auctions(auctions, frequencies=("daily", "weekly")):
 def model_feature_columns(features):
     """Lags + the block and day-type one-hots made by add_model_features."""
     extra = [c for c in features.columns if c.startswith(("block_", "daytype_"))]
-    return LAGS + extra
+    return lag_columns(features) + extra
 
 
 def walk_forward_ridge(features, start_test="2024-01-01", end_test="2024-12-31", alpha=1.0,
@@ -54,7 +53,7 @@ def walk_forward_ridge(features, start_test="2024-01-01", end_test="2024-12-31",
             model.fit(tr[feature_cols], y_train)
 
             X = te[feature_cols].copy()
-            lags = [c for c in LAGS if c in feature_cols]
+            lags = [c for c in lag_columns(features) if c in feature_cols]
             X[lags] = X[lags].ffill(axis=1)              
             X = X.fillna(tr[feature_cols].median())       
 

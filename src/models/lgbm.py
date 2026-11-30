@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 from lightgbm import LGBMRegressor
 
 from src.evaluation import WalkForwardSplitter
@@ -8,15 +9,15 @@ from src.models.ridge import GROUP_COLS, TEST_START, evaluate, model_feature_col
 import sys
 from src.data.data import ROOT, build_auctions
 from src.features.build_features import (
-    LAG_FEATURES, OTHER_DIRECTION_FEATURES,
+    LAG_FEATURES, OTHER_DIRECTION_FEATURES, CALENDAR_FEATURES2,
     add_lag_features, add_model_features, add_other_direction_features, build_features,
 )
 
-QUANTILES = (0.1, 0.5, 0.9)                 
+QUANTILES = (0.1, 0.5, 0.9)
 MODEL_NAME = "lgbm_quantile"
-N_ESTIMATORS_GRID = (100, 300, 600)        
-VALID_MONTHS = 3                            
-MIN_FIT_ROWS, MIN_VALID_ROWS = 200, 50      
+N_ESTIMATORS_GRID = (100, 300, 600)
+VALID_MONTHS = 3
+MIN_FIT_ROWS, MIN_VALID_ROWS = 200, 50
 PARAMS = dict(
     learning_rate=0.05,
     num_leaves=15,
@@ -24,8 +25,11 @@ PARAMS = dict(
     subsample=0.8,
     subsample_freq=1,
     colsample_bytree=0.8,
+    n_jobs=1,
     verbose=-1,
 )
+# walk-forwards run at the same time by walk_forward_lgbm_many (one process each, one thread per model)
+N_PARALLEL = 4
 
 
 def lgbm_quantile_model(q, n_estimators):
@@ -67,27 +71,34 @@ def walk_forward_lgbm(features, start_test="2024-01-01", end_test="2024-12-31", 
         raise ValueError('target must be "level" or "delta"')
     if 0.5 not in quantiles:
         raise ValueError("quantiles must include 0.5 (the prediction)")
-    feature_cols = list(feature_cols) if feature_cols is not None else model_feature_columns(features)
+    feature_cols = list(
+        feature_cols) if feature_cols is not None else model_feature_columns(features)
     quantiles = sorted(quantiles)
-    splitter = WalkForwardSplitter(start_test=start_test, end_test=end_test, freq="M")
+    splitter = WalkForwardSplitter(
+        start_test=start_test, end_test=end_test, freq="M")
     results, tuning = [], []
 
     for train, test in splitter.splits(features):
         for key, te in test.groupby(list(group_cols)):
             key = key if isinstance(key, tuple) else (key,)
-            in_group = (train[list(group_cols)] == pd.Series(key, index=list(group_cols))).all(axis=1)
+            in_group = (train[list(group_cols)] == pd.Series(
+                key, index=list(group_cols))).all(axis=1)
             tr = train[in_group].dropna(subset=["y", "lag1"]).sort_values("gc")
             if train_years is not None:
-                tr = tr[tr["gc"] >= te["gc"].min() - pd.DateOffset(years=train_years)]
+                tr = tr[tr["gc"] >= te["gc"].min(
+                ) - pd.DateOffset(years=train_years)]
             y_train = tr["y"] - tr["lag1"] if target == "delta" else tr["y"]
             weights = None
             if half_life_months is not None:
-                weights = recency_weights(tr["gc"], tr["gc"].max(), half_life_months).to_numpy()
+                weights = recency_weights(
+                    tr["gc"], tr["gc"].max(), half_life_months).to_numpy()
 
             preds = []
             for q in quantiles:
-                n = choose_n_estimators(tr, feature_cols, y_train, q, make_model, weights)
-                model = make_model(q, n).fit(tr[feature_cols], y_train, sample_weight=weights)
+                n = choose_n_estimators(
+                    tr, feature_cols, y_train, q, make_model, weights)
+                model = make_model(q, n).fit(
+                    tr[feature_cols], y_train, sample_weight=weights)
                 pred = model.predict(te[feature_cols])
                 if target == "delta":
                     pred = pred + te["lag1"].to_numpy()
@@ -98,7 +109,8 @@ def walk_forward_lgbm(features, start_test="2024-01-01", end_test="2024-12-31", 
             # no quantile crossing: sort the predictions of each auction (p10 <= p50 <= p90)
             preds = np.sort(np.column_stack(preds), axis=1)
 
-            out = te[["auction_id", "freq", "direction", "series", "gc", "y"]].copy()
+            out = te[["auction_id", "freq", "direction",
+                      "series", "gc", "y"]].copy()
             for j, q in enumerate(quantiles):
                 out[f"p{round(100 * q)}_lgbm"] = preds[:, j]
             out["pred_lgbm"] = out["p50_lgbm"]
@@ -108,6 +120,19 @@ def walk_forward_lgbm(features, start_test="2024-01-01", end_test="2024-12-31", 
     result = pd.concat(results, ignore_index=True)
     result.attrs["tuning"] = pd.DataFrame(tuning)
     return result
+
+
+def walk_forward_lgbm_many(jobs, n_jobs=N_PARALLEL, **common):
+    """Run several walk_forward_lgbm at the same time, one process per job.
+    jobs:   {name: dict of walk_forward_lgbm arguments}, e.g. {"x": dict(features=f, feature_cols=cols)}
+    common: arguments shared by every job (start_test, end_test, ...); a job's own arguments win.
+    Returns {name: predictions}, the same as calling walk_forward_lgbm once per job.
+    """
+    names = list(jobs)
+    results = Parallel(n_jobs=min(n_jobs, len(names)))(
+        delayed(walk_forward_lgbm)(**{**common, **jobs[name]}) for name in names
+    )
+    return dict(zip(names, results))
 
 
 def to_contract(preds, model_name=MODEL_NAME):
@@ -128,28 +153,36 @@ if __name__ == "__main__":
     RESULTS_DIR = ROOT / "results"
 
     auctions = prepare_auctions(build_auctions(product="mFRR"), FREQUENCIES)
-    features = add_model_features(build_features(auctions))                     # lags + one-hots
-    features_ref = add_other_direction_features(add_lag_features(features), auctions)
+    features = add_model_features(build_features(
+        auctions))                     # lags + one-hots
+    features_ref = add_other_direction_features(
+        add_lag_features(features), auctions)
     base_cols = model_feature_columns(features)
 
     variants = {
-        "lgbm_otherdir": (features_ref, base_cols + LAG_FEATURES + OTHER_DIRECTION_FEATURES),   # final model
-        "lgbm_quantile": (features, base_cols),                                                  # first LightGBM
+        # final model
+        "lgbm_calendar2": (features_ref, base_cols + LAG_FEATURES + OTHER_DIRECTION_FEATURES + CALENDAR_FEATURES2),
+        # first LightGBM
+        "lgbm_quantile": (features, base_cols),
     }
 
     models = sys.argv[1:] or list(variants)
     unknown = [m for m in models if m not in variants]
     if unknown:
-        raise SystemExit(f"unknown model(s) {unknown}, choose from {list(variants)}")
+        raise SystemExit(
+            f"unknown model(s) {unknown}, choose from {list(variants)}")
 
     for name in models:
         feats, cols = variants[name]
-        preds = walk_forward_lgbm(feats, start_test=TEST_START, end_test=None, feature_cols=cols)
+        preds = walk_forward_lgbm(
+            feats, start_test=TEST_START, end_test=None, feature_cols=cols)
         contract = to_contract(preds, name)
         metrics = evaluate(contract, auctions)
         save(contract, metrics, RESULTS_DIR)
 
-        print(f"\n{name}: predictions_{name}.parquet and metrics_{name}.parquet saved in {RESULTS_DIR}")
+        print(
+            f"\n{name}: predictions_{name}.parquet and metrics_{name}.parquet saved in {RESULTS_DIR}")
         print(metrics.round(3).to_string(index=False))
         print("number of trees chosen (per quantile):")
-        print(preds.attrs["tuning"].groupby("quantile")["n_estimators"].value_counts().unstack(fill_value=0))
+        print(preds.attrs["tuning"].groupby("quantile")[
+              "n_estimators"].value_counts().unstack(fill_value=0))

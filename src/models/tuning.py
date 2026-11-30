@@ -4,7 +4,7 @@ import pandas as pd
 from lightgbm import LGBMRegressor
 
 from src.evaluation import Evaluator
-from src.models.lgbm import PARAMS, to_contract, walk_forward_lgbm
+from src.models.lgbm import PARAMS, to_contract, walk_forward_lgbm, walk_forward_lgbm_many
 
 # change one parameter at a time, starting from the current PARAMS.
 # learning_rate stays at 0.05: the number of trees is chosen on the grid (100, 300, 600), which is
@@ -60,32 +60,31 @@ def make_factory(**overrides):
     return make
 
 
-def run_configs(configs, features, feature_cols, evaluator, start_test, end_test):
+def _score(all_preds, settings, evaluator):
+    """Contracts and one report row per (config, freq, direction) for walk-forwards already run."""
     reports, contracts = [], {}
-    for name, overrides in configs.items():
-        print(f"{name}: running {overrides or '(current PARAMS)'}")
-        preds = walk_forward_lgbm(features, start_test=start_test, end_test=end_test,
-                                  feature_cols=feature_cols, make_model=make_factory(**overrides))
+    for name, preds in all_preds.items():
         contracts[name] = to_contract(preds, name)
         r = evaluator.evaluate_many({name: contracts[name]})
         r["config"] = name
-        r["params"] = json.dumps(overrides, sort_keys=True)
+        r["params"] = json.dumps(settings[name], sort_keys=True)
         reports.append(r)
     return pd.concat(reports, ignore_index=True), contracts
+
+
+def run_configs(configs, features, feature_cols, evaluator, start_test, end_test):
+    print(f"running {len(configs)} configurations at the same time: {list(configs)}")
+    jobs = {name: dict(make_model=make_factory(**overrides)) for name, overrides in configs.items()}
+    all_preds = walk_forward_lgbm_many(jobs, features=features, feature_cols=feature_cols,
+                                       start_test=start_test, end_test=end_test)
+    return _score(all_preds, configs, evaluator)
 
 
 def run_variants(variants, features, feature_cols, evaluator, start_test, end_test):
-    reports, contracts = [], {}
-    for name, kwargs in variants.items():
-        print(f"{name}: running {kwargs or '(default training)'}")
-        preds = walk_forward_lgbm(features, start_test=start_test, end_test=end_test,
-                                  feature_cols=feature_cols, **kwargs)
-        contracts[name] = to_contract(preds, name)
-        r = evaluator.evaluate_many({name: contracts[name]})
-        r["config"] = name
-        r["params"] = json.dumps(kwargs, sort_keys=True)
-        reports.append(r)
-    return pd.concat(reports, ignore_index=True), contracts
+    print(f"running {len(variants)} variants at the same time: {list(variants)}")
+    all_preds = walk_forward_lgbm_many(dict(variants), features=features, feature_cols=feature_cols,
+                                       start_test=start_test, end_test=end_test)
+    return _score(all_preds, variants, evaluator)
 
 
 def per_year_report(contracts, auctions, first_year, last_year):

@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 
 from src.features.build_features import (
-    LAG_FEATURES, add_lag_features, add_model_features, add_other_direction_features,
-    add_weekly_features, build_features,
+    LAG_FEATURES, ROLLING_FEATURES, GAP_FEATURES, add_lag_features, add_model_features,
+    add_other_direction_features, add_weekly_features, build_features,
 )
 from src.models.ridge import model_feature_columns, walk_forward_ridge
 
@@ -141,6 +141,79 @@ def test_lag_features_do_not_change_when_future_is_perturbed():
     past = before["gc"] <= t
     pd.testing.assert_frame_equal(before.loc[past, LAG_FEATURES], after.loc[past, LAG_FEATURES])
     assert not before.loc[~past, "lag1"].equals(after.loc[~past, "lag1"])
+
+
+# ----------------------------------------------------------------------- rolling
+
+def make_series(n_weeks):
+    """One weekly series W0, W1, … with y = 1, 2, 3, … (marginal = 10 ** y)."""
+    return make_auctions([
+        (f"W{i}", "upwards", pd.Timestamp("2024-01-02 12:00") + pd.Timedelta(weeks=i), 10.0 ** (i + 1))
+        for i in range(n_weeks)
+    ])
+
+
+def test_rolling_features_values():
+    # W9 (y = 10) knows W0..W8, i.e. y = 1..9; its own y is not in its windows
+    f = add_lag_features(build_features(make_series(10))).set_index("auction_id")
+    assert np.isclose(f.loc["W9", "lag1"], 9.0)
+    assert np.isclose(f.loc["W9", "roll_mean7"], np.mean([3, 4, 5, 6, 7, 8, 9]))   # 7 last known: 3..9
+    assert np.isclose(f.loc["W9", "roll_std7"], np.std([3, 4, 5, 6, 7, 8, 9], ddof=1))
+    assert np.isclose(f.loc["W9", "roll_mean30"], np.mean(range(1, 10)))         # fewer than 30: all known
+    assert np.isclose(f.loc["W9", "gap_mean7"], 9 - 6)
+    assert np.isclose(f.loc["W9", "gap_mean30"], 9 - 5)
+    assert np.isclose(f.loc["W9", "gap_roll_mean7_30"], 6 - 5)
+
+
+def test_rolling_features_at_the_start_of_a_series():
+    f = build_features(make_series(3)).set_index("auction_id")
+    assert np.isnan(f.loc["W0", "roll_mean7"])          # nothing known yet
+    assert np.isclose(f.loc["W1", "roll_mean7"], 1.0)   # only W0 known: mean of one value
+    assert np.isnan(f.loc["W1", "roll_std7"])           # std needs at least 2 values
+
+
+def test_rolling_window_never_includes_the_auction_itself():
+    auctions = make_series(10)
+    changed = auctions.copy()
+    changed.loc[changed["auction_id"] == "W9", "y"] += 100   # change only W9's own price
+    cols = ROLLING_FEATURES + GAP_FEATURES
+    before = add_lag_features(build_features(auctions)).set_index("auction_id")
+    after = add_lag_features(build_features(changed)).set_index("auction_id")
+    pd.testing.assert_series_equal(before.loc["W9", cols], after.loc["W9", cols])
+
+
+def test_rolling_window_excludes_same_sitting_auction():
+    # Saturday and Sunday of the same block both close on Thursday:
+    # Saturday's result (Thu 16:30) is not known when Sunday closes (Thu 15:30)
+    auctions = make_auctions([
+        ("Fri", "upwards", "2024-03-06 14:30", 10.0),     # y = 1, closes Wednesday
+        ("Sat", "upwards", "2024-03-07 14:30", 1000.0),   # y = 3, closes Thursday 14:30
+        ("Sun", "upwards", "2024-03-07 15:30", 1.0),      # closes Thursday 15:30
+    ])
+    auctions["freq"] = "daily"
+    auctions["series"] = "daily|upwards|08_12"
+    f = build_features(auctions).set_index("auction_id")
+    assert np.isclose(f.loc["Sun", "roll_mean7"], 1.0)    # Fri only, not mean(Fri, Sat) = 2
+
+
+def test_rolling_features_do_not_change_when_future_is_perturbed():
+    auctions = make_weekly_auctions(n_weeks=40)           # long enough for the 30-window
+    t = pd.Timestamp("2024-06-04 12:00", tz="UTC")
+    cols = ROLLING_FEATURES + GAP_FEATURES
+    before = add_lag_features(build_features(auctions)).set_index("auction_id")
+    after = add_lag_features(build_features(perturbe_future(auctions, t))).set_index("auction_id")
+    past = before["gc"] <= t
+    pd.testing.assert_frame_equal(before.loc[past, cols], after.loc[past, cols])
+    # sanity check: the perturbation does reach the future windows
+    assert not before.loc[~past, "roll_mean30"].equals(after.loc[~past, "roll_mean30"])
+
+
+def test_month_comes_from_delivery_date():
+    auctions = make_series(2)
+    auctions["date"] = ["2024-01-31", "2024-02-07"]
+    f = add_model_features(build_features(auctions)).set_index("auction_id")
+    assert f.loc["W0", "month"] == 1
+    assert f.loc["W1", "month"] == 2
 
 
 def with_ratio(auctions, ratios):

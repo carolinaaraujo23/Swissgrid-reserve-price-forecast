@@ -1,23 +1,42 @@
+import re
 import numpy as np
 import pandas as pd
 
-LAGS = ["lag1", "lag2", "lag3"]
+
 LAG_FEATURES = ["mom1", "mom2", "lag_mean", "lag_std"]
 RATIO_FEATURES = ["ratio_lag1"]
 OTHER_DIRECTION_FEATURES = ["other_lag1", "other_gap"]
+ROLLING_FEATURES = ["roll_mean7", "roll_std7", "roll_mean30", "roll_std30"]
 WEEKLY_FEATURES = ["weekly_lag1", "weekly_gap"]
+GAP_FEATURES = ["gap_mean7", "gap_mean30", "gap_roll_mean7_30"]
+CALENDAR_FEATURES = ["month", "day_of_week", "holiday_share"]
+CALENDAR_FEATURES2 = ["day_of_week", "month"]
 
 OTHER_DIRECTION = {"upwards": "downwards", "downwards": "upwards"}
 
 
+def lag_columns(features):
+    """Lag columns present in the table (lag1, lag2, …), in order"""
+    cols = [c for c in features.columns if re.fullmatch(r"lag\d+", c)]
+    return sorted(cols, key=lambda c: int(c[3:]))
+
+
 def build_history(auctions, n_lags=3, ratio_lags=0):
+    """for each auction with a price, compute the previous one (no leakage) of the same series
+    """
     cols = ["auction_id", "series", "avail", "y"] + \
         (["supply_ratio"] if ratio_lags else [])
     history = auctions.loc[auctions["y"].notna(), cols].copy()
-    history = history.sort_values(["series", "avail"])
+    history = history.sort_values(["series", "avail"])  # by publication time
 
     for i in range(n_lags):
         history[f"lag{i + 1}"] = history.groupby("series")["y"].shift(i)
+    # rolling neam and std
+    for w in (7, 30):
+        history[f"roll_mean{w}"] = history.groupby("series")["y"].transform(
+            lambda s: s.rolling(w, min_periods=1).mean())
+        history[f"roll_std{w}"] = history.groupby("series")["y"].transform(
+            lambda s: s.rolling(w, min_periods=2).std())
 
     if ratio_lags:
         history["log_ratio"] = np.log10(history["supply_ratio"])
@@ -30,6 +49,7 @@ def build_history(auctions, n_lags=3, ratio_lags=0):
 
 
 def build_features(auctions, n_lags=3, ratio_lags=0):
+    "For each auction, "
     history = build_history(auctions, n_lags, ratio_lags)
     history = history.rename(
         columns={"auction_id": "h_auction_id", "avail": "h_avail"})
@@ -49,20 +69,6 @@ def build_features(auctions, n_lags=3, ratio_lags=0):
     return features
 
 
-if __name__ == "__main__":
-    from src.data.data import build_auctions
-
-    auctions = build_auctions(product="mFRR")
-    auctions = auctions[~auctions["auction_id"].str.contains("KORR")]
-    features = build_features(auctions)
-    print(features[["auction_id", "series", "gc", "lag1",
-          "lag2", "lag3", "h_auction_id", "h_avail"]].head(8))
-    ok = features["h_avail"].isna() | (features["h_avail"] <= features["gc"])
-    print("no future data:", ok.all())
-    print("no self-reference:",
-          (features["h_auction_id"] != features["auction_id"]).all())
-
-
 def add_model_features(features):
     out = features.copy()
     block = out["series"].str.split("|").str[-1]
@@ -70,6 +76,8 @@ def add_model_features(features):
     if "day_type" in out:
         out = out.join(pd.get_dummies(
             out["day_type"], prefix="daytype", dtype=int))
+    if "date" in out:
+        out["month"] = pd.to_datetime(out["date"]).dt.month
     return out
 
 
@@ -77,8 +85,12 @@ def add_lag_features(features):
     out = features.copy()
     out["mom1"] = out["lag1"] - out["lag2"]
     out["mom2"] = out["lag2"] - out["lag3"]
-    out["lag_mean"] = out[LAGS].mean(axis=1)
-    out["lag_std"] = out[LAGS].std(axis=1)
+    lags = lag_columns(out)
+    out["lag_mean"] = out[lags].mean(axis=1)
+    out["lag_std"] = out[lags].std(axis=1)
+    out["gap_mean7"] = out["lag1"] - out["roll_mean7"]
+    out["gap_mean30"] = out["lag1"] - out["roll_mean30"]
+    out["gap_roll_mean7_30"] = out["roll_mean7"] - out["roll_mean30"]
     return out
 
 
@@ -131,3 +143,17 @@ def add_weekly_features(features, auctions):
         features, auctions, target_key, history_key, "weekly_lag1")
     out["weekly_gap"] = out["weekly_lag1"] - out["lag1"]
     return out
+
+
+if __name__ == "__main__":
+    from src.data.data import build_auctions
+
+    auctions = build_auctions(product="mFRR")
+    auctions = auctions[~auctions["auction_id"].str.contains("KORR")]
+    features = build_features(auctions)
+    print(features[["auction_id", "series", "gc", "lag1",
+          "lag2", "lag3", "h_auction_id", "h_avail"]].head(8))
+    ok = features["h_avail"].isna() | (features["h_avail"] <= features["gc"])
+    print("no future data:", ok.all())
+    print("no self-reference:",
+          (features["h_auction_id"] != features["auction_id"]).all())
