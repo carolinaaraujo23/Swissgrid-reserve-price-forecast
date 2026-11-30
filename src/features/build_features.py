@@ -12,6 +12,8 @@ GAP_FEATURES = ["gap_mean7", "gap_mean30", "gap_roll_mean7_30"]
 CALENDAR_FEATURES = ["month", "day_of_week", "holiday_share"]
 CALENDAR_FEATURES2 = ["day_of_week", "month"]
 AWARDED_FEATURES = ["awarded_last", "weekly_awarded_last"]
+# day_of_week and month as one-hots, for linear models (a tree can cut 0–6 / 1–12 directly)
+CALENDAR_ONEHOT_FEATURES = [f"dow_{d}" for d in range(7)] + [f"month_{m}" for m in range(1, 13)]
 
 OTHER_DIRECTION = {"upwards": "downwards", "downwards": "upwards"}
 
@@ -78,6 +80,18 @@ def add_model_features(features):
             out["day_type"], prefix="daytype", dtype=int))
     if "date" in out:
         out["month"] = pd.to_datetime(out["date"]).dt.month
+    return out
+
+
+def add_calendar_onehots(features):
+    """One column per day of the week (dow_0 … dow_6) and per month (month_1 … month_12), 0 or 1.
+    All 19 columns always exist, even if a value never appears in the table."""
+    out = features.copy()
+    month = pd.to_datetime(out["date"]).dt.month
+    for d in range(7):
+        out[f"dow_{d}"] = (out["day_of_week"] == d).astype(int)
+    for m in range(1, 13):
+        out[f"month_{m}"] = (month == m).astype(int)
     return out
 
 

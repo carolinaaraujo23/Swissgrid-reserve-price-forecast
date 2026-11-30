@@ -2,7 +2,8 @@ import numpy as np
 import pandas as pd
 
 from src.features.build_features import (
-    AWARDED_FEATURES, LAG_FEATURES, ROLLING_FEATURES, GAP_FEATURES, add_awarded_features, add_lag_features,
+    AWARDED_FEATURES, CALENDAR_ONEHOT_FEATURES, LAG_FEATURES, ROLLING_FEATURES, GAP_FEATURES,
+    add_awarded_features, add_calendar_onehots, add_lag_features,
     add_model_features, add_other_direction_features, add_weekly_features, build_features,
 )
 from src.models.ridge import model_feature_columns, walk_forward_ridge
@@ -214,6 +215,18 @@ def test_month_comes_from_delivery_date():
     f = add_model_features(build_features(auctions)).set_index("auction_id")
     assert f.loc["W0", "month"] == 1
     assert f.loc["W1", "month"] == 2
+
+
+def test_calendar_onehots():
+    auctions = make_series(2)
+    auctions["date"] = ["2024-01-31", "2024-02-07"]
+    auctions["day_of_week"] = [2, 2]
+    f = add_calendar_onehots(build_features(auctions)).set_index("auction_id")
+    assert list(f.loc["W0", CALENDAR_ONEHOT_FEATURES[:7]]) == [0, 0, 1, 0, 0, 0, 0]   # Wednesday
+    assert f.loc["W0", "month_1"] == 1 and f.loc["W1", "month_2"] == 1
+    assert (f[CALENDAR_ONEHOT_FEATURES[:7]].sum(axis=1) == 1).all()               # exactly one day
+    assert (f[CALENDAR_ONEHOT_FEATURES[7:]].sum(axis=1) == 1).all()               # exactly one month
+    assert f["month_12"].eq(0).all()                                             # column exists, never seen
 
 
 def with_ratio(auctions, ratios):

@@ -150,11 +150,11 @@ revenue.
 | model | code | role |
 |---|---|---|
 | `baseline` | `src/models/baseline.py` | last known price of the same series |
-| `ridge_allfeats_delta` | `src/models/ridge.py` | linear reference: lags + block / day-type one-hots, target y − lag1 |
+| `ridge_selected` | `src/models/ridge.py` | linear reference: lags + block / day-type one-hots + lag features, target y − lag1, `alpha = 100`; inputs selected with the same procedure as LightGBM |
 | **`lgbm_calendar2`** | `src/models/lgbm.py` | **final model**: LightGBM quantile (p10, p50, p90), target y − lag1, inputs: lags, one-hots, lag features, other-direction features, `day_of_week`, `month` |
 
 ```bash
-uv run python -m src.models.ridge                  # ridge_allfeats_delta (or name variants as arguments)
+uv run python -m src.models.ridge                  # ridge_selected (or name variants as arguments)
 uv run python -m src.models.lgbm lgbm_calendar2    # final model; without argument: every variant of __main__
 ```
 
@@ -167,7 +167,7 @@ awarded quantities) and `src/features/external.py` (day-ahead prices, reservoir 
 
 | notebook | content |
 |---|---|
-| `ridge.ipynb` | Ridge variants; bid quantile |
+| `ridge.ipynb` | Ridge variants; input and `alpha` selection (same rule as LightGBM); Ridge with the LightGBM inputs; bid quantile |
 | `lgbm.ipynb` | LightGBM vs Ridge vs baseline; inputs from the prices (§ 7–8); final model; bid quantile (p20 daily, p10 weekly) |
 | `lgbm_tuning.ipynb` | hyperparameters, recent-sample weighting, training window (all kept at default) |
 | `lgbm_external.ipynb` | day-ahead prices and reservoir levels (not kept) |

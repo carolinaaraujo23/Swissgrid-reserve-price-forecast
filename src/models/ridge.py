@@ -10,13 +10,19 @@ from src.evaluation import Evaluator, PredictionValidator, WalkForwardSplitter
 
 import sys
 from src.data.data import ROOT, build_auctions
-from src.features.build_features import add_model_features, build_features, lag_columns
+from src.features.build_features import LAG_FEATURES, add_lag_features, add_model_features, build_features, lag_columns
 
 FEATURES = ["lag1", "lag2", "lag3"]
 GROUP_COLS = ["freq", "direction"]      
 MODEL_NAME = "ridge_lags3"
 TEST_START = "2025-01-01"
-QUANTILES = (0.1, 0.9)                 
+QUANTILES = (0.1, 0.9)
+SELECTED_ALPHA = 100.0                  # ridge_selected: alpha chosen in ridge.ipynb § 7
+
+
+def selected_feature_columns(features):
+    """Inputs of ridge_selected (ridge.ipynb § 6): ridge_allfeats_delta + the lag features."""
+    return model_feature_columns(features) + LAG_FEATURES
 
 
 def prepare_auctions(auctions, frequencies=("daily", "weekly")):
@@ -107,15 +113,17 @@ if __name__ == "__main__":
     RESULTS_DIR = ROOT / "results"
 
     auctions = prepare_auctions(build_auctions(product="mFRR"), FREQUENCIES)
-    features = add_model_features(build_features(auctions))
+    features = add_lag_features(add_model_features(build_features(auctions)))
     variants = {
+        # final linear reference
+        "ridge_selected": dict(feature_cols=selected_feature_columns(features), target="delta", alpha=SELECTED_ALPHA),
         "ridge_lags3": dict(feature_cols=FEATURES, target="level"),
         "ridge_lags3_delta": dict(feature_cols=FEATURES, target="delta"),
         "ridge_allfeats_delta": dict(feature_cols=model_feature_columns(features), target="delta"),
         "ridge_lags3_delta_per_series": dict(feature_cols=FEATURES, target="delta", group_cols=["series"]),
     }
     
-    models = sys.argv[1:] or ["ridge_allfeats_delta"]
+    models = sys.argv[1:] or ["ridge_selected"]
     unknown = [m for m in models if m not in variants]
     if unknown:
         raise SystemExit(f"unknown model(s) {unknown}, choose from {list(variants)}")
