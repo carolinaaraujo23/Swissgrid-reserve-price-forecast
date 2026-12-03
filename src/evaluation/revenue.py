@@ -24,6 +24,8 @@ def select_weekly(auctions: pd.DataFrame) -> pd.DataFrame:
 
 def score(weekly: pd.DataFrame, bid: pd.Series) -> pd.DataFrame:
     """Won or lost, and revenue, for each auction."""
+    if bid.index.duplicated().any():
+        raise ValueError("one bid per auction")
     scored = weekly[["auction_id", "year", "direction", "marginal"]].assign(bid=bid)
     if scored["bid"].isna().any():
         raise ValueError("every auction needs a bid")   # never count a missing bid as a loss

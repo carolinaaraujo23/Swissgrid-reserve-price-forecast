@@ -21,6 +21,18 @@ def test_hand_made_example():
     assert row["pct_of_best"] == pytest.approx(100 * 160 / 280)
 
 
+def test_bid_above_the_marginal_loses():
+    scored = score(three_weeks(), pd.Series([100.01, 150.0, 80.5]))
+    assert not scored["won"].any()
+    assert scored["revenue"].sum() == 0.0
+
+
+def test_duplicate_bid_raises():
+    two_bids_for_b = pd.Series([90.0, 95.0, 99.0, 70.0], index=[0, 1, 1, 2])
+    with pytest.raises(ValueError, match="one bid per auction"):
+        score(three_weeks(), two_bids_for_b)
+
+
 def test_missing_bid_raises():
     with pytest.raises(ValueError, match="needs a bid"):
         score(three_weeks(), pd.Series([90.0, np.nan, 70.0]))
