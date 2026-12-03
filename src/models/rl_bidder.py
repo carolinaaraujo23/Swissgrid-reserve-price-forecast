@@ -1,117 +1,70 @@
 """First reinforcement-learning bidder for the weekly mFRR auctions (1 MW).
 
-The agent plays one auction after the other:
-    it sees     how the last price moved (fell a lot ... rose a lot)
-    it chooses  a factor; its bid is factor x last known price
-    it earns    the factor if it wins (bid < marginal price), else 0
-                (revenue / last price, so cheap and expensive years weigh the same)
-It keeps Q[state, factor] = expected reward and moves it towards what it earned.
+Each week the agent
+    sees     how the last price moved (fell / stable / rose)
+    chooses  a factor: bid = factor x last known price
+    earns    the factor if it wins, else 0 (revenue / last price, so every year weighs the same)
+and keeps Q[state, factor] = average reward so far.
 
-Its bid changes neither the marginal price nor the next state, so there is no
-future reward to plan for: this is a contextual bandit, the simplest form of RL.
+Its bid changes neither the price nor the next state: a contextual bandit, the
+simplest form of RL.
+    feedback="outcome"    learns only from its own win or loss
+    feedback="published"  the published marginal price also tells what every other
+                          factor would have earned
 
-Two ways to learn (`feedback`):
-    "outcome"    only from its own win or loss
-    "published"  from the published marginal price, which also tells what every
-                 other factor would have earned
-
-It explores at random while it practises on the learning years, replayed
-`passes` times. Afterwards it always plays its best factor and keeps learning
-from each published result. With "published" and plain averages nothing is
-random: every factor is updated every week.
-
-Defaults (3 states, plain averages) were chosen by walk-forward on 2021-2024.
+It practises on the learning years (replayed `passes` times, with some random
+bids), then plays every later auction with its best factor, learning from each
+result once it is published. Defaults were chosen on 2021-2024.
 """
-
-from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-from src.models.bidders import LAST_LEARN_YEAR, _as_bids
+from src.models.bidders import LAST_LEARN_YEAR
 
-MOVE_EDGES = {1: (), 3: (-0.05, 0.05), 5: (-0.15, -0.05, 0.05, 0.15)}
+FACTORS = np.round(np.arange(0.50, 1.0501, 0.05), 2)
+MOVE_EDGES = (-0.05, 0.05)   # log price move: below = fell, between = stable, above = rose
 
 
-class RLBidder:
-    """Set by fit: q_ ({direction: Q table after the learning years}), bids_ (later auctions)."""
+def rl_bid(weekly: pd.DataFrame, feedback: str = "outcome", epsilon: float = 0.2,
+           passes: int = 50, seed: int = 0, last_learn_year: int = LAST_LEARN_YEAR,
+           factors=FACTORS) -> pd.Series:
+    """Bids for every auction after the learning years (index = rows of weekly)."""
+    factors = np.asarray(factors)
+    table = weekly.sort_values("gc")
+    table = table.assign(move=np.log(table["last_price"] / table.groupby("direction")["last_price"].shift(1)),
+                         ratio=table["marginal"] / table["last_price"])
+    table = table[table["move"].notna()]
+    bids = {}
+    for i, (direction, g) in enumerate(table.groupby("direction")):
+        rng = np.random.default_rng([seed, i])
+        q = np.zeros((3, len(factors)))       # score table: situation x factor
+        count = np.zeros((3, len(factors)))   # how often each score was updated
 
-    def __init__(self, feedback: str = "outcome", n_states: int = 3, step: float | None = None,
-                 epsilon: float = 0.2, passes: int = 50, seed: int = 0,
-                 last_learn_year: int = LAST_LEARN_YEAR, factors=None):
-        if feedback not in ("outcome", "published"):
-            raise ValueError("feedback must be 'outcome' or 'published'")
-        self.name = f"rl_{feedback}"
-        self.feedback = feedback
-        self.n_states = n_states          # 1 = the agent ignores how the price moved
-        self.step = step                  # None = plain average of all past rewards
-        self.epsilon = epsilon            # share of random bids while practising
-        self.passes = passes
-        self.seed = seed
-        self.last_learn_year = last_learn_year
-        self.factors = np.round(np.arange(0.50, 1.0501, 0.05), 2) if factors is None else np.asarray(factors)
+        # practise on the learning years
+        practice = g[g["year"] <= last_learn_year]
+        states = np.digitize(practice["move"].to_numpy(), MOVE_EDGES)
+        for _ in range(passes):
+            for s, ratio in zip(states, practice["ratio"].to_numpy()):
+                a = rng.integers(len(factors)) if rng.random() < epsilon else int(np.argmax(q[s]))
+                update_scores(q, count, factors, feedback, s, a, ratio)
 
-    def fit(self, weekly: pd.DataFrame) -> RLBidder:
-        """Practise on the learning years, then play every later auction in order.
-
-        Later auctions are only used once published: the bid for an auction comes
-        from results with avail <= its gate closure.
-        """
-        table = weekly.sort_values("gc")
-        before = table.groupby("direction")["last_price"].shift(1)
-        table = table.assign(move=np.log(table["last_price"] / before),
-                             ratio=table["marginal"] / table["last_price"])
-        table = table[table["move"].notna()]
-        self.q_, self.bids_ = {}, {}
-        for i, (direction, g) in enumerate(table.groupby("direction")):
-            learn, later = g[g["year"] <= self.last_learn_year], g[g["year"] > self.last_learn_year]
-            if learn.empty:
-                raise ValueError("no auction to learn from")
-            rng = np.random.default_rng([self.seed, i])
-            q = np.zeros((self.n_states, len(self.factors)))
-            count = np.zeros_like(q)
-            self._practise(q, count, learn, rng)
-            self.q_[direction] = q.copy()
-            self._play(q, count, later)
-        return self
-
-    def bid(self, auctions: pd.DataFrame) -> pd.DataFrame:
-        if not hasattr(self, "bids_"):
-            raise RuntimeError("fit() was not called")
-        missing = set(auctions["auction_id"]) - set(self.bids_)
-        if missing:
-            raise ValueError(f"{len(missing)} auctions were not played after the learning years")
-        return _as_bids(auctions, auctions["auction_id"].map(self.bids_).astype(float))
-
-    # ------------------------------------------------------------------
-    # internals
-    # ------------------------------------------------------------------
-
-    def _state(self, move) -> np.ndarray:
-        return np.digitize(move, MOVE_EDGES[self.n_states])
-
-    def _practise(self, q, count, learn, rng) -> None:
-        states, ratios = self._state(learn["move"].to_numpy()), learn["ratio"].to_numpy()
-        for _ in range(self.passes):
-            for s, ratio in zip(states, ratios):
-                explore = rng.random() < self.epsilon
-                a = rng.integers(len(self.factors)) if explore else int(np.argmax(q[s]))
-                self._update(q, count, s, a, ratio)
-
-    def _play(self, q, count, later) -> None:
-        pending = []                                     # (avail, state, action, ratio)
-        for row in later.itertuples():
-            for p in [p for p in pending if p[0] <= row.gc]:
-                self._update(q, count, *p[1:])
-            pending = [p for p in pending if p[0] > row.gc]
-            s = int(self._state(row.move))
+        # play the later auctions in order; a result is only learned once published
+        waiting = []                                     # (avail, state, action, ratio)
+        for row in g[g["year"] > last_learn_year].itertuples():
+            for w in [w for w in waiting if w[0] <= row.gc]:
+                update_scores(q, count, factors, feedback, *w[1:])
+            waiting = [w for w in waiting if w[0] > row.gc]
+            s = int(np.digitize(row.move, MOVE_EDGES))
             a = int(np.argmax(q[s]))
-            self.bids_[row.auction_id] = float(self.factors[a] * row.last_price)
-            pending.append((row.avail, s, a, row.ratio))
+            bids[row.Index] = factors[a] * row.last_price
+            waiting.append((row.avail, s, a, row.ratio))
+    return pd.Series(bids, dtype=float)
 
-    def _update(self, q, count, s, a, ratio) -> None:
-        tried = np.arange(len(self.factors)) if self.feedback == "published" else np.array([a])
-        reward = np.where(self.factors[tried] < ratio, self.factors[tried], 0.0)
-        count[s, tried] += 1
-        step = 1 / count[s, tried] if self.step is None else self.step
-        q[s, tried] += step * (reward - q[s, tried])
+
+def update_scores(q, count, factors, feedback, state, action, ratio) -> None:
+    """Move Q towards the reward (plain average); "published" updates every factor."""
+    tried = np.arange(len(factors)) if feedback == "published" else np.array([action])
+    reward = np.where(factors[tried] < ratio, factors[tried], 0.0)   # equal to the marginal loses
+    count[state, tried] += 1
+    q[state, tried] += (reward - q[state, tried]) / count[state, tried]
