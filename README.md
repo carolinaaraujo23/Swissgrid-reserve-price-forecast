@@ -79,6 +79,14 @@ Sanity check (asserted in `tests/test_data.py`): mFRR 34,895 auctions (17,040 da
 
 `TRL_19_KW42_KORR_up` is a second (correction) auction for the same week, direction and gate closure as `TRL_19_KW42_up`. It is kept in the table, since the statement counts include it, but notebooks that need one auction per week and direction drop it. Open team question (`questions.txt`).
 
+The models use `prepare_auctions` (`src/data/data.py`), which keeps the requested frequencies and drops this KORR auction:
+
+```python
+from src.data.data import build_auctions, prepare_auctions
+
+auctions = prepare_auctions(build_auctions(product="mFRR"), ("daily", "weekly"))
+```
+
 ## Evaluation
 
 `src/evaluation/evaluation.py` is the harness every model is scored with, so that results are comparable. All metrics are on log10 prices.

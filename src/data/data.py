@@ -41,6 +41,13 @@ def build_auctions(offers_path: str | Path = RAW_OFFERS, product: str = "mFRR", 
     return auctions.reset_index().sort_values('gc').reset_index(drop=True)  # sort on gc
 
 
+def prepare_auctions(auctions: pd.DataFrame, frequencies=("daily", "weekly")) -> pd.DataFrame:
+    if isinstance(frequencies, str):
+        frequencies = [frequencies]
+    keep = auctions["freq"].isin(frequencies) & ~auctions["auction_id"].str.contains("KORR")
+    return auctions.loc[keep].reset_index(drop=True)
+
+
 def save_auctions(
     auctions: pd.DataFrame,
     out_path: str | Path = AUCTIONS_PATH,

@@ -4,10 +4,10 @@ from joblib import Parallel, delayed
 from lightgbm import LGBMRegressor
 
 from src.evaluation import WalkForwardSplitter
-from src.models.ridge import GROUP_COLS, TEST_START, evaluate, model_feature_columns, prepare_auctions, save
+from src.models.ridge import GROUP_COLS, TEST_START, evaluate, model_feature_columns, save
 
 import sys
-from src.data.data import ROOT, build_auctions
+from src.data.data import ROOT, build_auctions, prepare_auctions
 from src.features.build_features import (
     LAG_FEATURES, OTHER_DIRECTION_FEATURES, CALENDAR_FEATURES2,
     add_lag_features, add_model_features, add_other_direction_features, build_features,

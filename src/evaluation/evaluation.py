@@ -15,8 +15,7 @@ Usage:
 
     # Walk-forward split: retrain before each test month
     splitter = WalkForwardSplitter(start_test="2025-01-01", freq="M")
-    for train, test in splitter.splits(auctions):
-        ...
+    for train, test in splitter.splits(auctions): ...
 
     # Score a prediction file, by model x freq x direction
     evaluator = Evaluator(actuals=auctions)
