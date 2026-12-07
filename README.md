@@ -122,6 +122,21 @@ report = Evaluator(actuals=auctions).evaluate(preds)                  # one row 
 
 `*.parquet` is git-ignored: metrics files stay local until the team settles the results format.
 
+**Per-auction analysis.** `src/evaluation/analysis.py` keeps the error of every auction instead of the
+group means, to compare models and inspect errors (used in `notebooks/model_comparison.ipynb`):
+
+- `per_auction_errors(preds_by_model, auctions)`: one row per auction × model, on the auctions scored by the
+  `Evaluator`, with `err = log10(pred) − log10(actual)`, `abs_err`, `pinball_q10/q50/q90`, `in_80` (NaN without
+  p10 / p90), `month` and `week`; the group means give back the `Evaluator` scores;
+- `paired_diff(errors, model_a, model_b, metric="abs_err")`: `diff = metric(A) − metric(B)` on the same
+  auctions (negative: A better);
+- `block_bootstrap_ci(diff, block_col="date")`: 95% interval of the mean `diff` by `freq × direction`, drawing
+  whole blocks (delivery days for daily, months for weekly) so that auctions whose errors move together stay
+  together;
+- `worst_n(errors, model, n=20)`: the largest errors of a model per group, with the error of every model on
+  the same auctions;
+- `error_by(errors, keys)`: MAE, RMSE, bias, pinball and coverage by any key (`month`, `block`, …).
+
 **Leakage-safe lag.** `src/features/lags.py` provides `LeakageSafeLag`: for each auction, `y_lag1` is the `y` of the most recent auction of the same `series` whose result was known at its gate closure (`avail ≤ gc`), skipping no-buy auctions. Auctions closing in the same sitting never see each other. `series_col` sets the grouping column.
 
 ## Baseline
@@ -180,6 +195,7 @@ awarded quantities) and `src/features/external.py` (day-ahead prices, reservoir 
 | `lgbm_tuning.ipynb` | hyperparameters, recent-sample weighting, training window (all kept at default) |
 | `lgbm_external.ipynb` | day-ahead prices and reservoir levels (not kept) |
 | `lgbm_orderbook.ipynb` | awarded quantities of the past auctions (not kept) |
+| `model_comparison.ipynb` | test period: baseline vs Ridge vs LightGBM, paired errors with block-bootstrap intervals, errors by month / block / regime, 20 worst errors, gain and SHAP |
 
 `src/models/tuning.py` holds the tuning and bidding helpers; `walk_forward_lgbm_many` (`lgbm.py`) runs
 several walk-forwards at the same time.
@@ -201,6 +217,7 @@ uv run pytest tests/test_leakage.py        # one file
 | `test_external.py` | day-ahead and reservoir publication times, future perturbation |
 | `test_lgbm.py` | LightGBM: no quantile crossing, tree grid, weighting, training window, future perturbation |
 | `test_tuning.py` | tuning factory, pay-as-bid rules, bidding summary, `summarise` |
+| `test_analysis.py` | per-auction errors against the `Evaluator`, paired differences, block bootstrap (coverage, reproducibility, wider with correlated blocks), worst errors, `error_by` |
 
 Tests that need the raw data are skipped when `data/raw/offers` is missing.
 
@@ -213,7 +230,7 @@ data/
 src/
   data/           data.py: auction table and target (team convention)
   features/       lags.py: leakage-safe lag; build_features.py: model features; external.py: day-ahead, reservoirs
-  evaluation/     evaluation.py: walk-forward splits, metrics, evaluator, validator
+  evaluation/     evaluation.py: walk-forward splits, metrics, evaluator, validator; analysis.py: per-auction errors, bootstrap
   models/         baseline.py, ridge.py, lgbm.py, tuning.py
 notebooks/        exploration (EDA) and model notebooks (see models_overview.ipynb); import code from src/
 tests/            unit tests (pytest)
