@@ -2,10 +2,10 @@
 
 Monthly walk-forward (WalkForwardSplitter): before each test month, one Ridge per freq x direction is trained on
 every auction already published, and the month is predicted. Inputs are standardised (StandardScaler) before the
-L2 penalty. The target is the log10 price ("level") or its change from the last known price ("delta", y − lag1).
+L2 penalty. The target is the log10 price ("level") or its change from the last known price ("delta", y - lag1).
 The p10 … p90 are the prediction plus the quantiles of the training residuals.
 
-The final linear model, ridge_selected, is chosen in notebooks/ridge.ipynb on the validation period 2022–2024,
+The final linear model, ridge_selected, is chosen in notebooks/ridge.ipynb on the validation period 2022-2024,
 separately for the daily and the weekly auctions: starting variant, inputs, alpha and bid quantile.
 
 Run the test period (2025 -> end of the data), check the predictions and save them in results/:
