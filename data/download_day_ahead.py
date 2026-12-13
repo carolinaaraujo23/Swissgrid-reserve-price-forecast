@@ -3,13 +3,13 @@
 Source: https://api.energy-charts.info (Fraunhofer ISE), no registration needed.
 Data license: CC BY 4.0, attribution "energy-charts.info".
 
-Output: data/external/day_ahead_ch.parquet with one row per delivery interval
+Output: data/raw/external/day_ahead_ch.parquet with one row per delivery interval
 (hourly, 15-minute since the Swiss switch to 15-minute products):
     timestamp_utc   start of the delivery interval (UTC)
     price_eur_mwh   day-ahead price (EUR/MWh, can be negative)
 
 Run from the repo root:
-    uv run python -m src.data.download_day_ahead
+    uv run python -m data.download_day_ahead
 """
 
 import json
@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "data" / "external" / "day_ahead_ch.parquet"
+OUT = ROOT / "data" / "raw" / "external" / "day_ahead_ch.parquet"
 URL = "https://api.energy-charts.info/price"
 
 

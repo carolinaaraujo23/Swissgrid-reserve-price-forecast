@@ -11,7 +11,7 @@ The report of a week is published "the following week": for the features, treat 
 row as available only 7 days after its date (conservative).
 
 Run from the repo root:
-    uv run python -m src.data.download_reservoirs
+    uv run python -m data.download_reservoirs
 """
 
 import urllib.request
