@@ -40,10 +40,7 @@ def _to_utc(s) -> pd.Timestamp:
     ts = pd.Timestamp(s)
     return ts.tz_localize("UTC") if ts.tz is None else ts.tz_convert("UTC")
 
-
-# ---------------------------------------------------------------------------
 # 1. Metrics
-# ---------------------------------------------------------------------------
 
 class Metrics:
     """Metrics of the evaluation contract. Inputs are log10 prices."""
@@ -70,10 +67,7 @@ class Metrics:
         y_true, lo, hi = np.asarray(y_true), np.asarray(lo), np.asarray(hi)
         return float(np.mean((y_true >= lo) & (y_true <= hi)))
 
-
-# ---------------------------------------------------------------------------
 # 2. Walk-forward splitter
-# ---------------------------------------------------------------------------
 
 @dataclass
 class WalkForwardSplitter:
@@ -113,10 +107,7 @@ class WalkForwardSplitter:
                 continue
             yield train, test
 
-
-# ---------------------------------------------------------------------------
 # 3. Evaluator
-# ---------------------------------------------------------------------------
 
 @dataclass
 class EvaluationRow:
@@ -234,10 +225,7 @@ class Evaluator:
             reports.append(self.evaluate(p))
         return pd.concat(reports, ignore_index=True)
 
-
-# ---------------------------------------------------------------------------
 # 4. Prediction validator (results/PREDICTION_CONTRACT.md)
-# ---------------------------------------------------------------------------
 
 @dataclass
 class PredictionValidator:

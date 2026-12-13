@@ -4,7 +4,7 @@ The Evaluator (src/evaluation/evaluation.py) gives one score per freq x directio
 per auction, to compare two models on the same auctions and to say whether the difference is significant:
 
     errors = per_auction_errors({"lgbm": c1, "ridge": c2}, auctions)   # contract predictions of each model
-    compare_models(errors, "lgbm", "ridge", metric="pinball_q10")       # A − B, 95% interval, winner
+    compare_models(errors, "lgbm", "ridge", metric="pinball_q10")       # A - B, 95% interval, winner
     worst_n(errors, "lgbm")                                             # largest errors, with the other models
 
 Significance: the errors of auctions close in time move together (same day, same regime), so the auctions are not
