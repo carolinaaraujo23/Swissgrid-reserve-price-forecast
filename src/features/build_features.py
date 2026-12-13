@@ -9,7 +9,6 @@ OTHER_DIRECTION_FEATURES = ["other_lag1", "other_gap"]
 ROLLING_FEATURES = ["roll_mean7", "roll_std7", "roll_mean30", "roll_std30"]
 WEEKLY_FEATURES = ["weekly_lag1", "weekly_gap"]
 GAP_FEATURES = ["gap_mean7", "gap_mean30", "gap_roll_mean7_30"]
-CALENDAR_FEATURES = ["month", "day_of_week", "holiday_share"]
 CALENDAR_FEATURES2 = ["day_of_week", "month"]
 AWARDED_FEATURES = ["awarded_last", "weekly_awarded_last"]
 CALENDAR_ONEHOT_FEATURES = [f"dow_{d}" for d in range(7)] + [f"month_{m}" for m in range(1, 13)]
@@ -129,6 +128,17 @@ def _series_parts(df):
     return parts.str[0], parts.str[1], parts.str[2]
 
 
+def _direction(df):
+    """Direction of each auction (key: the same direction, whatever the frequency)."""
+    return _series_parts(df)[1]
+
+
+def _weekly_direction(df):
+    """Direction of the weekly auctions, NaN for the daily ones (key of the last weekly auction)."""
+    freq, direction, _ = _series_parts(df)
+    return direction.where(freq == "weekly")
+
+
 def _attach_last_price(features, auctions, target_key, history_key, name, value="y", priced_only=True):
     """Attach `value` of the last auction published (avail <= gc) whose history_key equals the target_key.
 
@@ -172,14 +182,7 @@ def add_other_direction_features(features, auctions):
 def add_weekly_features(features, auctions):
     """weekly_lag1: last known weekly price of the same direction (for a weekly auction it equals lag1);
     weekly_gap = weekly_lag1 − lag1 (always 0 for the weekly auctions)."""
-    def history_key(df):
-        freq, direction, _ = _series_parts(df)
-        return direction.where(freq == "weekly")
-
-    def target_key(df):
-        return _series_parts(df)[1]
-
-    out = _attach_last_price(features, auctions, target_key, history_key, "weekly_lag1")
+    out = _attach_last_price(features, auctions, _direction, _weekly_direction, "weekly_lag1")
     out["weekly_gap"] = out["weekly_lag1"] - out["lag1"]
     return out
 
@@ -193,15 +196,7 @@ def add_awarded_features(features, auctions):
     """
     out = _attach_last_price(features, auctions, lambda df: df["series"], lambda df: df["series"],
                              "awarded_last", value="awarded", priced_only=False)
-
-    def history_key(df):
-        freq, direction, _ = _series_parts(df)
-        return direction.where(freq == "weekly")
-
-    def target_key(df):
-        return _series_parts(df)[1]
-
-    return _attach_last_price(out, auctions, target_key, history_key,
+    return _attach_last_price(out, auctions, _direction, _weekly_direction,
                               "weekly_awarded_last", value="awarded", priced_only=False)
 
 

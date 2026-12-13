@@ -1,22 +1,13 @@
 """LightGBM quantile models of the mFRR marginal price (daily and weekly auctions).
 
-Monthly walk-forward (WalkForwardSplitter): before each test month, one LightGBM per freq × direction and quantile
-(p10, p50, p90 by default) is trained on every auction already published, and the month is predicted. The target
-is the change from the last known price (y − lag1). The number of trees is chosen inside each training on its last
-3 months (grid 100 / 300 / 600); 100 when there are too few auctions (weekly).
-
-The final model, lgbm_selected, is chosen on the validation period 2022–2024, separately for the daily and the
-weekly auctions (constants SELECTED_* below):
-    notebooks/lgbm.ipynb           inputs (starting point, add, remove)
-    notebooks/lgbm_external.ipynb  external sources (day-ahead kept, reservoirs not)
-    notebooks/lgbm_tuning.ipynb    hyperparameters, recent-sample weighting, training window
+Monthly walk-forward: before each test month, for each freq × direction, one LightGBM per quantile is trained with the
+pinball loss on every auction already published; the predictions of an auction are sorted so that they never cross.
+The final model, lgbm_selected, is chosen separately for the daily and the weekly auctions in notebooks/lgbm.ipynb
+(inputs), lgbm_external.ipynb (day-ahead prices) and lgbm_tuning.ipynb (hyperparameters, weighting).
 
 Run the test period (2025 → end of the data), check the predictions and save them in results/:
-    uv run python -m src.models.lgbm                     # lgbm_selected
-    uv run python -m src.models.lgbm lgbm_calendar2 ...  # other variants by name
+    uv run python -m src.models.lgbm
 """
-
-import sys
 from functools import partial
 
 import numpy as np
@@ -25,17 +16,16 @@ from joblib import Parallel, delayed
 from lightgbm import LGBMRegressor
 
 from src.data.data import ROOT, build_auctions, prepare_auctions
-from src.evaluation import WalkForwardSplitter
+from src.evaluation import Metrics, WalkForwardSplitter
 from src.features.build_features import (
-    CALENDAR_FEATURES2, LAG_FEATURES, OTHER_DIRECTION_FEATURES,
     add_awarded_features, add_lag_features, add_model_features, add_other_direction_features,
     add_weekly_features, build_features,
 )
-from src.features.external import DAY_AHEAD_FEATURES, add_day_ahead_features, load_day_ahead
+from src.features.external import add_day_ahead_features, load_day_ahead
 from src.models.ridge import GROUP_COLS, TEST_START, evaluate, model_feature_columns, save
 
 QUANTILES = (0.1, 0.5, 0.9)
-MODEL_NAME = "lgbm_quantile"
+MODEL_NAME = "lgbm_selected"
 N_ESTIMATORS_GRID = (100, 300, 600)
 VALID_MONTHS = 3
 MIN_FIT_ROWS, MIN_VALID_ROWS = 200, 50
@@ -74,12 +64,6 @@ def lgbm_quantile_model(q, n_estimators, **overrides):
     return LGBMRegressor(objective="quantile", alpha=q, n_estimators=n_estimators, **{**PARAMS, **overrides})
 
 
-def pinball(y, pred, q):
-    """Mean pinball loss: being above the actual value costs (1 - q), below costs q."""
-    diff = y - pred
-    return np.mean(np.maximum(q * diff, (q - 1) * diff))
-
-
 def recency_weights(gc, reference, half_life_months):
     """Weight of each training auction: 1 at `reference`, halved every `half_life_months` before it."""
     age_months = (reference - gc).dt.total_seconds() / (30.44 * 24 * 3600)
@@ -87,6 +71,8 @@ def recency_weights(gc, reference, half_life_months):
 
 
 def choose_n_estimators(tr, feature_cols, y_train, q, make_model=lgbm_quantile_model, weights=None):
+    """Number of trees of N_ESTIMATORS_GRID with the lowest pinball loss on the last VALID_MONTHS months of the
+    training data (fit on the auctions published before them); the smallest one when there are too few auctions."""
     start_valid = tr["gc"].max() - pd.DateOffset(months=VALID_MONTHS)
     fit = (tr["avail"] < start_valid).to_numpy()
     valid = (tr["gc"] >= start_valid).to_numpy()
@@ -98,45 +84,45 @@ def choose_n_estimators(tr, feature_cols, y_train, q, make_model=lgbm_quantile_m
     losses = {}
     for n in N_ESTIMATORS_GRID:
         model = make_model(q, n).fit(X[fit], y[fit], sample_weight=w)
-        losses[n] = pinball(y[valid], model.predict(X[valid]), q)
+        losses[n] = Metrics.pinball(y[valid], model.predict(X[valid]), q)
     return min(losses, key=losses.get)
 
 
 def walk_forward_lgbm(features, start_test="2024-01-01", end_test="2024-12-31", feature_cols=None,
                       target="delta", group_cols=GROUP_COLS, quantiles=QUANTILES,
                       make_model=lgbm_quantile_model, half_life_months=None, train_years=None):
+    """Monthly walk-forward over [start_test, end_test], one LightGBM per group (default freq × direction) and quantile.
+
+    target: "level" (y) or "delta" (y − lag1, lag1 added back to the predictions). half_life_months: weight of a
+    training auction halved every half_life_months; train_years: only the last train_years of training data.
+    Returns one row per test auction with p{q}_lgbm for each quantile, pred_lgbm (= p50) and pred_baseline (= lag1),
+    in log10; attrs["tuning"] holds the number of trees chosen per month, group and quantile.
+    """
     if target not in ("level", "delta"):
         raise ValueError('target must be "level" or "delta"')
     if 0.5 not in quantiles:
         raise ValueError("quantiles must include 0.5 (the prediction)")
-    feature_cols = list(
-        feature_cols) if feature_cols is not None else model_feature_columns(features)
+    feature_cols = list(feature_cols) if feature_cols is not None else model_feature_columns(features)
     quantiles = sorted(quantiles)
-    splitter = WalkForwardSplitter(
-        start_test=start_test, end_test=end_test, freq="M")
+    splitter = WalkForwardSplitter(start_test=start_test, end_test=end_test, freq="M")
     results, tuning = [], []
 
     for train, test in splitter.splits(features):
         for key, te in test.groupby(list(group_cols)):
             key = key if isinstance(key, tuple) else (key,)
-            in_group = (train[list(group_cols)] == pd.Series(
-                key, index=list(group_cols))).all(axis=1)
+            in_group = train[list(group_cols)].eq(list(key)).all(axis=1)
             tr = train[in_group].dropna(subset=["y", "lag1"]).sort_values("gc")
             if train_years is not None:
-                tr = tr[tr["gc"] >= te["gc"].min(
-                ) - pd.DateOffset(years=train_years)]
+                tr = tr[tr["gc"] >= te["gc"].min() - pd.DateOffset(years=train_years)]
             y_train = tr["y"] - tr["lag1"] if target == "delta" else tr["y"]
             weights = None
             if half_life_months is not None:
-                weights = recency_weights(
-                    tr["gc"], tr["gc"].max(), half_life_months).to_numpy()
+                weights = recency_weights(tr["gc"], tr["gc"].max(), half_life_months).to_numpy()
 
             preds = []
             for q in quantiles:
-                n = choose_n_estimators(
-                    tr, feature_cols, y_train, q, make_model, weights)
-                model = make_model(q, n).fit(
-                    tr[feature_cols], y_train, sample_weight=weights)
+                n = choose_n_estimators(tr, feature_cols, y_train, q, make_model, weights)
+                model = make_model(q, n).fit(tr[feature_cols], y_train, sample_weight=weights)
                 pred = model.predict(te[feature_cols])
                 if target == "delta":
                     pred = pred + te["lag1"].to_numpy()
@@ -147,8 +133,7 @@ def walk_forward_lgbm(features, start_test="2024-01-01", end_test="2024-12-31", 
             # no quantile crossing: sort the predictions of each auction (p10 <= p50 <= p90)
             preds = np.sort(np.column_stack(preds), axis=1)
 
-            out = te[["auction_id", "freq", "direction",
-                      "series", "gc", "y"]].copy()
+            out = te[["auction_id", "freq", "direction", "series", "gc", "y"]].copy()
             for j, q in enumerate(quantiles):
                 out[f"p{round(100 * q)}_lgbm"] = preds[:, j]
             out["pred_lgbm"] = out["p50_lgbm"]
@@ -207,7 +192,34 @@ def walk_forward_lgbm_selected(features, start_test=TEST_START, end_test=None, q
     return result
 
 
+def input_importance(features, test_start, groups, n_estimators=300):
+    """Importance of each input of lgbm_selected, one p50 model per freq × direction trained once on the auctions
+    published before test_start (inputs, hyperparameters and weighting of its frequency):
+    - shap: mean absolute contribution of the input to the predictions of the auctions after test_start
+      (LightGBM pred_contrib), as a share of the total;
+    - gain: reduction of the loss by the cuts on the input during training, as a share of the total.
+    groups: list of (freq, direction). Returns one row per freq, direction and input."""
+    start = pd.Timestamp(test_start, tz="UTC")
+    rows = []
+    for freq, direction in groups:
+        inputs = SELECTED_INPUTS[freq]
+        group = features[(features["freq"] == freq) & (features["direction"] == direction)]
+        train = group[group["avail"] < start].dropna(subset=["y", "lag1"])
+        test = group[group["gc"] >= start].dropna(subset=["y", "lag1"])
+        half_life = SELECTED_HALF_LIFE_MONTHS[freq]
+        weights = None if half_life is None else recency_weights(train["gc"], train["gc"].max(), half_life)
+
+        model = lgbm_quantile_model(0.5, n_estimators, **SELECTED_PARAMS[freq])
+        model.fit(train[inputs], train["y"] - train["lag1"], sample_weight=weights)
+        shap = np.abs(model.predict(test[inputs], pred_contrib=True)[:, :-1]).mean(axis=0)   # last column: base value
+        gain = model.booster_.feature_importance(importance_type="gain")
+        rows.append(pd.DataFrame({"freq": freq, "direction": direction, "input": inputs,
+                                  "shap": shap / shap.sum(), "gain": gain / gain.sum()}))
+    return pd.concat(rows, ignore_index=True)
+
+
 def to_contract(preds, model_name=MODEL_NAME):
+    """PREDICTION_CONTRACT format (CHF/MW): p50 as the prediction, p10 and p90 when computed."""
     out = pd.DataFrame({
         "auction_id": preds["auction_id"],
         "marginal_price_pred": 10 ** preds["pred_lgbm"],
@@ -220,45 +232,10 @@ def to_contract(preds, model_name=MODEL_NAME):
 
 
 if __name__ == "__main__":
-
-    FREQUENCIES = ("daily", "weekly")
-    RESULTS_DIR = ROOT / "results"
-
-    auctions = prepare_auctions(build_auctions(product="mFRR"), FREQUENCIES)
-    features = add_model_features(build_features(
-        auctions))                     # lags + one-hots
-    features_ref = add_other_direction_features(
-        add_lag_features(features), auctions)
-    base_cols = model_feature_columns(features)
-
-    variants = {
-        # earlier final model (same setting for both frequencies)
-        "lgbm_calendar2": (features_ref, base_cols + LAG_FEATURES + OTHER_DIRECTION_FEATURES + CALENDAR_FEATURES2),
-        # first LightGBM
-        "lgbm_quantile": (features, base_cols),
-    }
-
-    # default: the final model; other variants by name, e.g. uv run python -m src.models.lgbm lgbm_calendar2
-    models = sys.argv[1:] or ["lgbm_selected"]
-    unknown = [m for m in models if m != "lgbm_selected" and m not in variants]
-    if unknown:
-        raise SystemExit(
-            f"unknown model(s) {unknown}, choose from {['lgbm_selected', *variants]}")
-
-    for name in models:
-        if name == "lgbm_selected":
-            preds = walk_forward_lgbm_selected(selected_features(auctions), start_test=TEST_START, end_test=None)
-        else:
-            feats, cols = variants[name]
-            preds = walk_forward_lgbm(
-                feats, start_test=TEST_START, end_test=None, feature_cols=cols)
-        contract = to_contract(preds, name)
-        metrics = evaluate(contract, auctions)
-        save(contract, metrics, RESULTS_DIR)
-
-        print(
-            f"\n{name}: predictions_{name}.parquet and metrics_{name}.parquet saved in {RESULTS_DIR}")
-        print(metrics.round(3).to_string(index=False))
-        print("number of trees chosen (per quantile):")
-        print(preds.attrs["tuning"].groupby("quantile")[
-              "n_estimators"].value_counts().unstack(fill_value=0))
+    auctions = prepare_auctions(build_auctions(product="mFRR"), ("daily", "weekly"))
+    preds = walk_forward_lgbm_selected(selected_features(auctions), start_test=TEST_START, end_test=None)
+    contract = to_contract(preds, "lgbm_selected")
+    metrics = evaluate(contract, auctions)
+    save(contract, metrics, ROOT / "results")
+    print(f"lgbm_selected: predictions and metrics saved in {ROOT / 'results'}")
+    print(metrics.round(3).to_string(index=False))

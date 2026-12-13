@@ -92,7 +92,7 @@ def walk_forward_ridge(features, start_test="2024-01-01", end_test="2024-12-31",
         for key, te in test.groupby(list(group_cols)):
 
             key = key if isinstance(key, tuple) else (key,)
-            in_group = (train[list(group_cols)] == pd.Series(key, index=list(group_cols))).all(axis=1)
+            in_group = train[list(group_cols)].eq(list(key)).all(axis=1)
             tr = train[in_group].dropna(subset=feature_cols + ["y"])
             y_train = tr["y"] - tr["lag1"] if target == "delta" else tr["y"]
 

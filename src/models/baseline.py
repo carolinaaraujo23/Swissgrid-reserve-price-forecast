@@ -1,5 +1,5 @@
 """
-Previous-known-auction baseline (Sprint 1, card 3).
+Previous-known-auction baseline.
 
 Forecast for auction A = marginal price of the most recent auction of the same
 series (freq | direction | block) whose result was known at A's gate closure
@@ -36,7 +36,7 @@ METRICS_PATH = RESULTS_DIR / "metrics_baseline.parquet"
 
 
 def select_test_auctions(auctions: pd.DataFrame, start_test: str = START_TEST) -> pd.DataFrame:
-    """Auctions of the test period (gc >= start_test), no-buy auctions included since very one of them must get a prediction."""
+    """Auctions of the test period (gc >= start_test), no-buy auctions included: every one needs a prediction."""
     return auctions[auctions["gc"] >= pd.Timestamp(start_test, tz="UTC")]
 
 
@@ -85,10 +85,13 @@ class PreviousKnownAuctionBaseline:
         if len(lagged) != len(auctions):
             raise ValueError(
                 "some auctions to predict are not in the history given to fit()")
-        lagged["y_lag1"] = lagged["y_lag1"].fillna(self._fallback(lagged))
+        missing = lagged.loc[lagged["y_lag1"].isna(), "auction_id"]
+        if len(missing):     # no known price in the series: a fallback rule would be needed (never happens in mFRR)
+            raise ValueError(f"{len(missing)} auctions have no known price in their series "
+                             f"(e.g. {missing.head(5).tolist()}): a fallback rule is needed")
         lagged["marginal_price_pred"] = 10**lagged["y_lag1"]
         lagged["model"] = self.name
-        # no need to retrn y column, let's avoid catastrophies later on
+        # the actual price (y) is not returned, so that it cannot be used by mistake
         return lagged[["auction_id", "marginal_price_pred", "model"]].reset_index(drop=True)
 
     def evaluate(self, auctions: pd.DataFrame, preds: pd.DataFrame) -> pd.DataFrame:
@@ -110,24 +113,6 @@ class PreviousKnownAuctionBaseline:
         metrics_path.parent.mkdir(parents=True, exist_ok=True)
         preds.to_parquet(preds_path, index=False)
         metrics.to_parquet(metrics_path, index=False)
-        return
-
-    # ------------------------------------------------------------------
-    # internals
-    # ------------------------------------------------------------------
-
-    def _fallback(self, lagged: pd.DataFrame) -> pd.Series:
-        """log10 forecast for auctions whose y_lag1 is NaN (no known price in the series).
-        Must only use results known at each auction's gate closure.
-        Sends back a series of prices in log10 not the whole df !!!
-        """
-        missing = lagged.loc[lagged["y_lag1"].isna(), "auction_id"]
-        if len(missing):
-            raise ValueError(
-                f"{len(missing)} auctions have no known price in their series "
-                f"(e.g. {missing.head(5).tolist()}): a fallback rule is needed"
-            )
-        return pd.Series(index=lagged.index, dtype=float)
 
 
 if __name__ == "__main__":

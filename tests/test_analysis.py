@@ -9,7 +9,9 @@ import pandas as pd
 import pytest
 
 from src.evaluation import Evaluator
-from src.evaluation.analysis import block_bootstrap_ci, error_by, paired_diff, per_auction_errors, worst_n
+from src.evaluation.analysis import (
+    block_bootstrap_ci, compare_models, paired_diff, per_auction_errors, worst_n,
+)
 
 
 def make_auctions():
@@ -188,20 +190,13 @@ def test_worst_n_are_the_largest(errors):
     assert list(w["auction_id"]) == ["d21"]
 
 
-# --- error_by ---------------------------------------------------------------------------
+# --- compare_models -----------------------------------------------------------------------
 
-def test_error_by_month(errors):
-    by = error_by(errors, ["month"])
-    daily_good = by[(by["model"] == "good") & (by["freq"] == "daily")].set_index("month")
-    assert daily_good["n"].tolist() == [4, 2]                     # 2 days in January, 1 in February
-    assert by.groupby("model")["n"].sum().eq(9).all()
-    np.testing.assert_allclose(daily_good["mae"], np.log10(1.1))
-    np.testing.assert_allclose(daily_good["rmse"], np.log10(1.1))
-    np.testing.assert_allclose(daily_good["bias"], np.log10(1.1))
+def test_compare_models_winner_and_relative_change(errors):
+    c = compare_models(errors, "good", "bad").set_index(["freq", "direction"])
+    assert set(c["winner"]) <= {"good", "tie"}                    # good is 10% off, bad 2 times off
+    assert (c["mean"] < 0).all()                                  # A − B < 0: A better
+    np.testing.assert_allclose(c["mean_rel"], c["mean"] / c["ref"])
+    swapped = compare_models(errors, "bad", "good").set_index(["freq", "direction"])
+    np.testing.assert_allclose(swapped["mean"], -c["mean"])
 
-
-def test_error_by_no_key_matches_evaluator(errors):
-    by = error_by(errors, []).set_index(["model", "freq", "direction"])
-    report = Evaluator(actuals=AUCTIONS).evaluate_many(PREDS).set_index(["model", "freq", "direction"])
-    np.testing.assert_allclose(by["mae"], report.loc[by.index, "mae"])
-    np.testing.assert_allclose(by["rmse"], report.loc[by.index, "rmse"])

@@ -120,7 +120,7 @@ class WalkForwardSplitter:
 
 @dataclass
 class EvaluationRow:
-    """standard return type :1 row of the evaluation report, per (model, freq, direction), follows the rules in PREDICTION_CONTRACT.md """
+    """One row of the evaluation report, per (model, freq, direction) (results/PREDICTION_CONTRACT.md)."""
     # mandatory
     model: str
     freq: str
@@ -128,7 +128,7 @@ class EvaluationRow:
     n: int
     mae: float
     rmse: float
-    # optinal
+    # optional: only with marginal_price_p10 and marginal_price_p90
     pinball_q10: float | None = None
     pinball_q50: float | None = None
     pinball_q90: float | None = None
@@ -152,8 +152,7 @@ class Evaluator:
     allow_missing: bool = False
 
     def _scorable(self) -> pd.DataFrame:
-        "keeps an auction if : 1) it has a price and closes after the test's start"
-        "if you give an end date, it is included"
+        """Auctions with a price and a gate closure in the test period (end_test included)."""
         a = self.actuals
         mask = a["y"].notna() & (a["gc"] >= _to_utc(self.start_test))
         if self.end_test:
@@ -242,7 +241,7 @@ class Evaluator:
 
 @dataclass
 class PredictionValidator:
-    """does rediction file follows the contract?"""
+    """Checks that a prediction file follows results/PREDICTION_CONTRACT.md."""
 
     required: tuple[str, ...] = ("auction_id", "marginal_price_pred", "model")
     recommended: tuple[str, ...] = ("marginal_price_p10", "marginal_price_p90")
