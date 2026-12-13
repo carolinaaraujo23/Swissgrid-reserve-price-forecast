@@ -15,13 +15,13 @@ from src.models.bidding import paid
 FACTORS = np.round(np.arange(0.50, 1.21, 0.01), 2)      # candidate factors: 0.50, 0.51, ..., 1.20
 
 
-def best_factor(last_prices, prices, factors=FACTORS):
-    """The factor f of `factors` with the highest revenue when bidding last_price x f."""
-    revenues = [paid(f * last_prices, prices).sum() for f in factors]
-    return factors[int(np.argmax(revenues))]
+def best_factor(last_prices, prices):
+    """The factor f of FACTORS with the highest revenue when bidding last_price x f."""
+    revenues = [paid(f * last_prices, prices).sum() for f in FACTORS]
+    return FACTORS[int(np.argmax(revenues))]
 
 
-def factor_bids(features, start, end=None, window_months=3, factors=FACTORS):
+def factor_bids(features, start, end=None, window_months=3):
     """Bid of the factor baseline for every auction with gc in [start, end].
 
     features: one row per auction with auction_id, freq, direction, gc, avail, lag1 and y (log10 prices)
@@ -43,7 +43,7 @@ def factor_bids(features, start, end=None, window_months=3, factors=FACTORS):
 
             # past auctions: result known before the month starts, inside the window
             past = group[(group["avail"] < month_start) & (group["gc"] >= window_start)]
-            f = best_factor(past["last_price"], past["price"], factors)
+            f = best_factor(past["last_price"], past["price"])
 
             now = group[group["month"] == month].copy()
             now["factor"] = f

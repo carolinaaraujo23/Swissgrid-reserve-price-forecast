@@ -4,7 +4,7 @@ import pandas as pd
 from lightgbm import LGBMRegressor
 
 from src.evaluation import Evaluator
-from src.models.lgbm import PARAMS, to_contract, walk_forward_lgbm, walk_forward_lgbm_many
+from src.models.lgbm import PARAMS, to_contract, walk_forward_lgbm_many
 
 # change one parameter at a time, starting from the current PARAMS.
 # learning_rate stays at 0.05: the number of trees is chosen on the grid (100, 300, 600), which is

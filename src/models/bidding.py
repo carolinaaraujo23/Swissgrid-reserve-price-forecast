@@ -28,13 +28,12 @@ def rejected_share(p, col):
     return (p[col] > p["y"]).mean()
 
 
-def revenue_curve(p, model, quantiles, by=("freq",)):
-    """Revenue share for each bid quantile (columns), per group (rows).
+def revenue_curve(p, model, quantiles):
+    """Revenue share for each bid quantile (columns), per frequency: daily / weekly (rows).
     model: "lgbm" or "ridge" (end of the column names, e.g. p20_lgbm)."""
     table = {}
-    for key, g in p.groupby(list(by)):
-        key = key if isinstance(key, tuple) else (key,)
-        table[" ".join(key)] = {q: revenue_share(g, f"p{round(100 * q)}_{model}") for q in quantiles}
+    for freq, g in p.groupby("freq"):
+        table[freq] = {q: revenue_share(g, f"p{round(100 * q)}_{model}") for q in quantiles}
     return pd.DataFrame(table).T
 
 

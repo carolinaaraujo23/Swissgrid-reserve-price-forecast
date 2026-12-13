@@ -5,7 +5,6 @@ Run with: uv run pytest tests/test_data.py
 
 import numpy as np
 import pandas as pd
-import pytest
 
 N_AUCTIONS = 34_895
 N_NO_BUY = 5_425
@@ -154,13 +153,7 @@ def test_prices_positive_and_single_unit(mfrr_offers):
     assert set(mfrr_offers["power_price_unit"].dropna()) == {"CHF/MW"}
 
 
-# --- known deviation from the README ------------------------------------------
-
-""" @pytest.mark.xfail(strict=True, reason=(
-    "README says weekly series use block='week', but time_block is '' (not NaN) "
-    "for weekly auctions, so fillna('week') never fires and the key is 'weekly|<dir>|'"
-)) """
-
+# --- series key of the weekly auctions ------------------------------------------
 
 def test_weekly_series_key_matches_readme(mfrr_auctions):
     weekly = mfrr_auctions[mfrr_auctions["freq"] == "weekly"]
