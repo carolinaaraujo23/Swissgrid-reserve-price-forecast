@@ -39,7 +39,7 @@ QUANTILES = (0.1, 0.9)
 # starting point ridge_allfeats_delta (daily) / ridge_lags3_delta (weekly), target delta, one Ridge per direction;
 # inputs after adding (§ 3) and removing (§ 4) groups (see selected_feature_columns); alpha of § 5; bid quantile of § 7
 SELECTED_ALPHA = {"daily": 3000.0, "weekly": 100.0}
-SELECTED_BID_QUANTILE = {"daily": 0.4, "weekly": 0.1}
+
 
 
 def onehot_columns(features):
