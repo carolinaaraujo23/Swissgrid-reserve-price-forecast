@@ -1,17 +1,20 @@
+import sys
+from functools import partial
+
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
 from lightgbm import LGBMRegressor
 
-from src.evaluation import WalkForwardSplitter
-from src.models.ridge import GROUP_COLS, TEST_START, evaluate, model_feature_columns, save
-
-import sys
 from src.data.data import ROOT, build_auctions, prepare_auctions
+from src.evaluation import WalkForwardSplitter
 from src.features.build_features import (
-    LAG_FEATURES, OTHER_DIRECTION_FEATURES, CALENDAR_FEATURES2,
-    add_lag_features, add_model_features, add_other_direction_features, build_features,
+    CALENDAR_FEATURES2, LAG_FEATURES, OTHER_DIRECTION_FEATURES,
+    add_awarded_features, add_lag_features, add_model_features, add_other_direction_features,
+    add_weekly_features, build_features,
 )
+from src.features.external import DAY_AHEAD_FEATURES, add_day_ahead_features, load_day_ahead
+from src.models.ridge import GROUP_COLS, TEST_START, evaluate, model_feature_columns, save
 
 QUANTILES = (0.1, 0.5, 0.9)
 MODEL_NAME = "lgbm_quantile"
@@ -31,9 +34,26 @@ PARAMS = dict(
 # walk-forwards run at the same time by walk_forward_lgbm_many (one process each, one thread per model)
 N_PARALLEL = 4
 
+# ---- lgbm_selected: the final model, one setting per frequency (chosen on 2022–2024) ----
+# inputs: lgbm.ipynb § 4 + the day-ahead inputs kept in lgbm_external.ipynb (only those that vary in each frequency)
+SELECTED_INPUTS = {
+    "daily": ["lag1", "lag2", "lag3", "block_00_04", "block_04_08", "block_08_12", "block_12_16", "block_16_20",
+              "block_20_24", "daytype_saturday", "daytype_sunday_holiday", "daytype_workday", "mom1", "mom2",
+              "lag_mean", "lag_std", "weekly_lag1", "weekly_gap", "roll_mean7", "roll_std7", "roll_mean30",
+              "roll_std30", "day_of_week", "month", "awarded_last", "weekly_awarded_last",
+              "da_ch_last", "da_ch_mean7", "da_ch_block"],
+    "weekly": ["lag1", "lag2", "lag3", "mom1", "mom2", "lag_mean", "lag_std", "weekly_lag1", "month",
+               "da_ch_last", "da_ch_mean7"],
+}
+# lgbm_tuning.ipynb: § 1 changes to PARAMS, § 2 recent-sample weighting, § 3 training window (None = whole history)
+SELECTED_PARAMS = {"daily": {"subsample": 0.6}, "weekly": {}}
+SELECTED_HALF_LIFE_MONTHS = {"daily": None, "weekly": 24}
+SELECTED_TRAIN_YEARS = {"daily": None, "weekly": None}
 
-def lgbm_quantile_model(q, n_estimators):
-    return LGBMRegressor(objective="quantile", alpha=q, n_estimators=n_estimators, **PARAMS)
+
+def lgbm_quantile_model(q, n_estimators, **overrides):
+    """LightGBM for the quantile q, with PARAMS (and the given changes to them)."""
+    return LGBMRegressor(objective="quantile", alpha=q, n_estimators=n_estimators, **{**PARAMS, **overrides})
 
 
 def pinball(y, pred, q):
@@ -107,13 +127,10 @@ def walk_forward_lgbm(features, start_test="2024-01-01", end_test="2024-12-31", 
                                "quantile": q, "n_estimators": n, "n_train": len(tr)})
 
             # no quantile crossing: sort the predictions of each auction (p10 <= p50 <= p90)
-            raw = np.column_stack(preds)
-            preds = np.sort(raw, axis=1)
+            preds = np.sort(np.column_stack(preds), axis=1)
 
             out = te[["auction_id", "freq", "direction",
                       "series", "gc", "y"]].copy()
-            # crossings before sorting: pairs of consecutive quantiles in the wrong order
-            out["crossings_lgbm"] = (np.diff(raw, axis=1) < 0).sum(axis=1)
             for j, q in enumerate(quantiles):
                 out[f"p{round(100 * q)}_lgbm"] = preds[:, j]
             out["pred_lgbm"] = out["p50_lgbm"]
@@ -136,6 +153,38 @@ def walk_forward_lgbm_many(jobs, n_jobs=N_PARALLEL, **common):
         delayed(walk_forward_lgbm)(**{**common, **jobs[name]}) for name in names
     )
     return dict(zip(names, results))
+
+
+def selected_features(auctions):
+    """Feature table with every input of lgbm_selected (same steps as notebooks/lgbm_tuning.ipynb)."""
+    features = add_model_features(build_features(auctions, ratio_lags=1))
+    features = add_lag_features(features)
+    features = add_other_direction_features(features, auctions)
+    features = add_weekly_features(features, auctions)
+    features = add_awarded_features(features, auctions)
+    prices_ch = load_day_ahead(ROOT / "data" / "raw" / "external" / "day_ahead_ch.parquet")
+    n = len(features)
+    features = add_day_ahead_features(features, prices_ch)
+    assert len(features) == n, "the day-ahead merge changed the number of auctions"
+    return features
+
+
+def walk_forward_lgbm_selected(features, start_test=TEST_START, end_test=None, quantiles=QUANTILES):
+    """lgbm_selected: one walk-forward per frequency (run at the same time), each with its own inputs,
+    LightGBM parameters, weighting and training window. Returns the predictions of both, as walk_forward_lgbm."""
+    jobs = {
+        freq: dict(features=features[features["freq"] == freq], feature_cols=cols,
+                   make_model=partial(lgbm_quantile_model, **SELECTED_PARAMS[freq]),
+                   half_life_months=SELECTED_HALF_LIFE_MONTHS[freq], train_years=SELECTED_TRAIN_YEARS[freq])
+        for freq, cols in SELECTED_INPUTS.items()
+    }
+    preds = walk_forward_lgbm_many(jobs, start_test=start_test, end_test=end_test, quantiles=quantiles)
+    tuning = pd.concat([p.attrs["tuning"].assign(freq=f) for f, p in preds.items()], ignore_index=True)
+    for p in preds.values():
+        p.attrs = {}          # pd.concat cannot compare DataFrames kept in attrs
+    result = pd.concat(preds.values(), ignore_index=True)
+    result.attrs["tuning"] = tuning
+    return result
 
 
 def to_contract(preds, model_name=MODEL_NAME):
@@ -163,22 +212,26 @@ if __name__ == "__main__":
     base_cols = model_feature_columns(features)
 
     variants = {
-        # final model
+        # earlier final model (same setting for both frequencies)
         "lgbm_calendar2": (features_ref, base_cols + LAG_FEATURES + OTHER_DIRECTION_FEATURES + CALENDAR_FEATURES2),
         # first LightGBM
         "lgbm_quantile": (features, base_cols),
     }
 
-    models = sys.argv[1:] or list(variants)
-    unknown = [m for m in models if m not in variants]
+    # default: the final model; other variants by name, e.g. uv run python -m src.models.lgbm lgbm_calendar2
+    models = sys.argv[1:] or ["lgbm_selected"]
+    unknown = [m for m in models if m != "lgbm_selected" and m not in variants]
     if unknown:
         raise SystemExit(
-            f"unknown model(s) {unknown}, choose from {list(variants)}")
+            f"unknown model(s) {unknown}, choose from {['lgbm_selected', *variants]}")
 
     for name in models:
-        feats, cols = variants[name]
-        preds = walk_forward_lgbm(
-            feats, start_test=TEST_START, end_test=None, feature_cols=cols)
+        if name == "lgbm_selected":
+            preds = walk_forward_lgbm_selected(selected_features(auctions), start_test=TEST_START, end_test=None)
+        else:
+            feats, cols = variants[name]
+            preds = walk_forward_lgbm(
+                feats, start_test=TEST_START, end_test=None, feature_cols=cols)
         contract = to_contract(preds, name)
         metrics = evaluate(contract, auctions)
         save(contract, metrics, RESULTS_DIR)
