@@ -23,6 +23,13 @@ def test_quantiles_do_not_cross():
     assert (contract["marginal_price_pred"] > 0).all()
 
 
+def test_crossings_are_counted_before_sorting():
+    feats = add_model_features(build_features(make_weekly_auctions()))
+    preds = walk_forward_lgbm(feats, quantiles=(0.1, 0.3, 0.5, 0.7, 0.9), **KW)
+    assert preds["crossings_lgbm"].between(0, 4).all()           # 4 pairs of consecutive quantiles
+    assert preds["crossings_lgbm"].dtype.kind == "i"
+
+
 def test_lgbm_predictions_do_not_change_when_future_is_perturbed():
     auctions = make_weekly_auctions()
     t = pd.Timestamp("2024-03-26 12:00", tz="UTC")

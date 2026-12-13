@@ -107,10 +107,13 @@ def walk_forward_lgbm(features, start_test="2024-01-01", end_test="2024-12-31", 
                                "quantile": q, "n_estimators": n, "n_train": len(tr)})
 
             # no quantile crossing: sort the predictions of each auction (p10 <= p50 <= p90)
-            preds = np.sort(np.column_stack(preds), axis=1)
+            raw = np.column_stack(preds)
+            preds = np.sort(raw, axis=1)
 
             out = te[["auction_id", "freq", "direction",
                       "series", "gc", "y"]].copy()
+            # crossings before sorting: pairs of consecutive quantiles in the wrong order
+            out["crossings_lgbm"] = (np.diff(raw, axis=1) < 0).sum(axis=1)
             for j, q in enumerate(quantiles):
                 out[f"p{round(100 * q)}_lgbm"] = preds[:, j]
             out["pred_lgbm"] = out["p50_lgbm"]
