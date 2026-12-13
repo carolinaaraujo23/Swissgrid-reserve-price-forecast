@@ -1,3 +1,18 @@
+"""Revenue of a bidder who bids a forecast quantile (notebooks/quantile_bidding.ipynb, carina_comparison.ipynb).
+
+Auction rule (pay-as-bid): a bid b (CHF/MW) is accepted if b <= marginal price P, and is then paid b; otherwise it
+earns nothing. Auctions without purchase pay nothing. Our bid is assumed not to change the marginal price (we are
+a small bidder), so the revenue can be computed from the historical prices.
+
+Scores, always relative to the perfect revenue (bidding exactly the marginal price):
+- one bid in every auction: revenue_share, rejected_share, revenue_curve (one value per bid quantile);
+- the two-step strategy of a bidder with 2 MW per direction (weekly auction first, else daily auctions):
+  two_step, weekly_curve, strategy_weeks, revenue_totals, share_by_direction;
+- uncertainty: bootstrap_difference / compare_strategies / bootstrap_interval draw whole months at random,
+  because auctions close in time look alike.
+
+Predictions are walk-forward outputs in log10 (columns p<q>_<model>, pred_baseline, y); revenues are in CHF.
+"""
 import numpy as np
 import pandas as pd
 
@@ -150,7 +165,8 @@ def bootstrap_difference(df, n_draws=1000, seed=0):
     interval. Whole months are drawn at random (with replacement), because auctions close in time look
     alike: drawing them one by one would give an interval that is too narrow.
 
-    df: one row per priced auction, columns month, paid_a, paid_b, perfect (CHF/MW)
+    df: one row per priced auction (or per week, from compare_strategies), columns month, paid_a, paid_b,
+        perfect (CHF)
     Returns (difference, low, high), as shares of the perfect revenue (A better if > 0)."""
     by_month = df.groupby("month")[["paid_a", "paid_b", "perfect"]].sum()
     total = by_month.sum()

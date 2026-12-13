@@ -5,7 +5,7 @@ pinball loss on every auction already published; the predictions of an auction a
 The final model, lgbm_selected, is chosen separately for the daily and the weekly auctions in notebooks/lgbm.ipynb
 (inputs), lgbm_external.ipynb (day-ahead prices) and lgbm_tuning.ipynb (hyperparameters, weighting).
 
-Run the test period (2025 → end of the data), check the predictions and save them in results/:
+Run the test period (2025 -> end of the data), check the predictions and save them in results/:
     uv run python -m src.models.lgbm
 """
 from functools import partial

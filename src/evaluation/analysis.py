@@ -1,3 +1,16 @@
+"""Analysis of the forecast errors, auction by auction (notebooks/model_comparison.ipynb).
+
+The Evaluator (src/evaluation/evaluation.py) gives one score per freq x direction. These functions keep one row
+per auction, to compare two models on the same auctions and to say whether the difference is significant:
+
+    errors = per_auction_errors({"lgbm": c1, "ridge": c2}, auctions)   # contract predictions of each model
+    compare_models(errors, "lgbm", "ridge", metric="pinball_q10")       # A − B, 95% interval, winner
+    worst_n(errors, "lgbm")                                             # largest errors, with the other models
+
+Significance: the errors of auctions close in time move together (same day, same regime), so the auctions are not
+independent. block_bootstrap_ci resamples whole blocks (delivery days for the daily auctions, months for the
+weekly ones) instead of single auctions, which gives honest, wider intervals.
+"""
 import numpy as np
 import pandas as pd
 
@@ -7,7 +20,9 @@ from src.evaluation.evaluation import Evaluator
 def per_auction_errors(preds_by_model, auctions, start_test="2025-01-01", end_test=None):
     """One row per auction × model, on the auctions scored by the Evaluator: the columns of the auction table,
     log10_pred (and log10_p10 / log10_p90), err = log10_pred − y, abs_err, pinball_q10/q50/q90 and in_80 (actual
-    price inside [p10, p90]; NaN without quantiles), month and week. The group means give the Evaluator scores."""
+    price inside [p10, p90]; NaN without quantiles), month and week. The group means give the Evaluator scores.
+
+    preds_by_model: {model name: predictions in the contract format (results/PREDICTION_CONTRACT.md)}."""
     ev = Evaluator(actuals=auctions, start_test=start_test, end_test=end_test)
     frames = []
     for name, preds in preds_by_model.items():
@@ -47,16 +62,15 @@ def block_bootstrap_ci(diff, value="diff", block_col="date", group_cols=("freq",
     random with replacement n_boot times, so that auctions whose errors move together stay together."""
     rng = np.random.default_rng(seed)
     rows = []
-    # group_cols : group in which we compute a separate CI95
+    # one interval per group (by default per freq × direction)
     for key, g in diff.groupby(list(group_cols)):
-        # one row per block (e.g. one delivery day with its 6 time blocks)
+        # one row per block (e.g. one delivery day with its 6 time blocks): sum of `value` and number of auctions
         blocks = g.groupby(block_col)[value].agg(["sum", "count"])
-        # sums = sum of diff that day, counts = nb of auctions that day
         sums, counts = blocks["sum"].to_numpy(), blocks["count"].to_numpy()
         B = len(blocks)
-        # B blocs sampled with replacement, n_boot times
+        # n_boot resamples, each of B blocks drawn with replacement
         idx = rng.integers(0, B, size=(n_boot, B))
-        # mean (sum of sum days drawn) / (sum of counts days drawn)
+        # mean of each resample, over its auctions: blocks with more auctions weigh more, as in the real mean
         boot = sums[idx].sum(axis=1) / counts[idx].sum(axis=1)
         lo, hi = np.quantile(boot, [alpha / 2, 1 - alpha / 2])
         rows.append({**dict(zip(group_cols, key)),
