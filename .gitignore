@@ -32,3 +32,6 @@ roadmap.md
 
 # LibreOffice lock files
 .~lock*
+
+# Course statement (project description)
+docs/
