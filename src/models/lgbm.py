@@ -1,3 +1,21 @@
+"""LightGBM quantile models of the mFRR marginal price (daily and weekly auctions).
+
+Monthly walk-forward (WalkForwardSplitter): before each test month, one LightGBM per freq × direction and quantile
+(p10, p50, p90 by default) is trained on every auction already published, and the month is predicted. The target
+is the change from the last known price (y − lag1). The number of trees is chosen inside each training on its last
+3 months (grid 100 / 300 / 600); 100 when there are too few auctions (weekly).
+
+The final model, lgbm_selected, is chosen on the validation period 2022–2024, separately for the daily and the
+weekly auctions (constants SELECTED_* below):
+    notebooks/lgbm.ipynb           inputs (starting point, add, remove)
+    notebooks/lgbm_external.ipynb  external sources (day-ahead kept, reservoirs not)
+    notebooks/lgbm_tuning.ipynb    hyperparameters, recent-sample weighting, training window
+
+Run the test period (2025 → end of the data), check the predictions and save them in results/:
+    uv run python -m src.models.lgbm                     # lgbm_selected
+    uv run python -m src.models.lgbm lgbm_calendar2 ...  # other variants by name
+"""
+
 import sys
 from functools import partial
 
