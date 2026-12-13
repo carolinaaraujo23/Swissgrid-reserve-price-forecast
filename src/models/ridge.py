@@ -59,7 +59,8 @@ def selected_feature_columns(features, freq):
         return (["lag2", "lag3"] + onehot_columns(features) + ["lag_std"] + OTHER_DIRECTION_FEATURES
                 + CALENDAR_ONEHOT_FEATURES)
     if freq == "weekly":
-        return FEATURES + ["lag_std"] + CALENDAR_ONEHOT_FEATURES
+        # month one-hots only: a weekly auction always closes on the same day, so dow_0 ... dow_6 are constant
+        return FEATURES + ["lag_std"] + [c for c in CALENDAR_ONEHOT_FEATURES if c.startswith("month_")]
     raise ValueError(f"unknown frequency {freq!r}")
 
 
