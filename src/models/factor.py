@@ -54,6 +54,15 @@ def factor_bids(features, start, end=None, window_months=3):
     return out.sort_values("gc", ignore_index=True)
 
 
+def add_factor_bid(preds, features, start, end=None, window_months=12):
+    """`preds` with a column factor_bid: log10 of the factor rule's bid for each auction (NaN when there is no
+    last known price), so that the factor rule can be used like a model column, e.g. in bidding.two_step."""
+    bids = factor_bids(features, start, end, window_months)
+    out = preds.merge(bids[["auction_id", "bid"]], on="auction_id", how="left")
+    out["factor_bid"] = np.log10(out["bid"])
+    return out.drop(columns="bid")
+
+
 def bidding_report(bids):
     """Per freq x direction: share of the perfect revenue, share of rejected bids, mean factor."""
     priced = bids[bids["price"].notna()]

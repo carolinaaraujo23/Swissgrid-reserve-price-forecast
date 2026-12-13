@@ -31,6 +31,120 @@ def revenue_curve(p, model, quantiles):
     return pd.DataFrame(table).T
 
 
+def two_step(preds, auctions, weekly_col, daily_col):
+    """Weekly-then-daily strategy of a bidder with 2 MW per direction.
+
+    Every week: 1 MW is offered in every daily auction (bid `daily_col`), and 1 MW is first offered in the weekly
+    auction (bid `weekly_col`). If the weekly bid is rejected (or nothing is bought), this second MW is offered in
+    the daily auctions of the same week instead, which is possible since their gate closures come after the
+    weekly one. Our bid is assumed not to change the marginal price, so 2 MW in a daily auction earn twice 1 MW.
+
+    preds:    walk-forward output (log10 prices), with weekly and daily auctions
+    auctions: auction table, for the delivery date and the gate closure of each auction
+    Returns one row per direction and delivery week, revenues in CHF for the week:
+    - daily: 1 MW in every daily auction; weekly: the weekly MW if accepted (else 0); weekly_won;
+    - second: the weekly MW, sold in the weekly auction if won, else in the daily auctions;
+    - total = daily + second, and perfect_daily, perfect_weekly, perfect_second (the better of the two),
+      perfect_total for the bidder who knows every price;
+    - month (of the delivery week), for the bootstrap.
+    Only complete weeks are kept: one weekly auction, 42 daily auctions, the weekly gate closure first.
+    """
+    p = preds.merge(auctions[["auction_id", "date"]], on="auction_id")
+    p["week"] = p["date"] - pd.to_timedelta(p["date"].dt.day_of_week, unit="D")      # Monday of delivery
+    bid = np.where(p["freq"] == "weekly", p[weekly_col], p[daily_col])
+    p["revenue"] = paid(10 ** bid, 10 ** p["y"])
+    p["perfect"] = (10 ** p["y"]).fillna(0.0)                                           # no-buy: nothing to earn
+
+    keys = ["direction", "week"]
+    weekly = p[p["freq"] == "weekly"].groupby(keys).agg(
+        weekly=("revenue", "sum"), perfect_weekly=("perfect", "sum"), n_weekly=("gc", "size"), gc_weekly=("gc", "max"))
+    daily = p[p["freq"] == "daily"].groupby(keys).agg(
+        daily=("revenue", "sum"), perfect_daily=("perfect", "sum"), n_daily=("gc", "size"), gc_daily=("gc", "min"))
+    week = weekly.join(daily, how="inner")
+    week = week[(week["n_weekly"] == 1) & (week["n_daily"] == 42) & (week["gc_weekly"] < week["gc_daily"])]
+
+    week["weekly_won"] = week["weekly"] > 0
+    week["second"] = week["weekly"].where(week["weekly_won"], week["daily"])
+    week["total"] = week["daily"] + week["second"]
+    week["perfect_second"] = week[["perfect_weekly", "perfect_daily"]].max(axis=1)
+    week["perfect_total"] = week["perfect_daily"] + week["perfect_second"]
+    week = week.drop(columns=["n_weekly", "n_daily", "gc_weekly", "gc_daily"]).reset_index()
+    week["month"] = week["week"].dt.strftime("%Y-%m")
+    return week
+
+
+def quantile_column(q, model):
+    """Column of the quantile q in a walk-forward output, e.g. quantile_column(0.15, "lgbm") = "p15_lgbm"."""
+    return f"p{round(100 * q)}_{model}"
+
+
+def weekly_curve(preds, auctions, model, daily_q, quantiles):
+    """Two-step strategy, for each weekly bid quantile (daily bids at daily_q): share of the perfect revenue of the
+    second MW (weekly auction first, else daily auctions) and share of the weeks where the weekly bid won.
+    Returns two Series indexed by the quantile."""
+    share, won = {}, {}
+    for q in quantiles:
+        w = two_step(preds, auctions, quantile_column(q, model), quantile_column(daily_q, model))
+        share[q] = w["second"].sum() / w["perfect_second"].sum()
+        won[q] = w["weekly_won"].mean()
+    return pd.Series(share), pd.Series(won)
+
+
+def bid_columns(model, best):
+    """Columns bid in the weekly and in the daily auctions: the quantiles chosen for the model
+    (best[model] = {"weekly": q, "daily": q}), or the last known price for model="baseline"."""
+    if model == "baseline":
+        return "pred_baseline", "pred_baseline"
+    return quantile_column(best[model]["weekly"], model), quantile_column(best[model]["daily"], model)
+
+
+def strategy_weeks(auctions, p_lgbm, p_ridge, best):
+    """Weeks of the two-step strategy (two_step) for each way of bidding: LightGBM and Ridge at their chosen
+    quantiles, and the last known price."""
+    return {"LightGBM": two_step(p_lgbm, auctions, *bid_columns("lgbm", best)),
+            "Ridge": two_step(p_ridge, auctions, *bid_columns("ridge", best)),
+            "last known price": two_step(p_lgbm, auctions, *bid_columns("baseline", best))}
+
+
+def revenue_totals(weeks):
+    """Total revenue in CHF per direction of the two-step strategy (2 MW per direction), one column per way of
+    bidding in `weeks` (output of strategy_weeks), plus the perfect revenue."""
+    totals = pd.DataFrame({name: w.groupby("direction")["total"].sum() for name, w in weeks.items()})
+    first = next(iter(weeks.values()))
+    totals.insert(0, "perfect", first.groupby("direction")["perfect_total"].sum())
+    return totals
+
+
+def share_by_direction(weeks):
+    """Share of the perfect revenue and share of the weeks where the weekly bid won, per way of bidding and
+    direction (two-step strategy)."""
+    rows = {}
+    for name, w in weeks.items():
+        g = w.groupby("direction")
+        share = g["total"].sum() / g["perfect_total"].sum()
+        won = g["weekly_won"].mean()
+        for direction in share.index:
+            rows[(name, direction)] = {"share of the perfect revenue": share[direction],
+                                       "weeks won in the weekly auction": won[direction]}
+    return pd.DataFrame(rows).T
+
+
+def compare_strategies(weeks_a, weeks_b, n_draws=1000, seed=0):
+    """Difference of revenue share A - B of the two-step strategy on the same weeks, per direction, with its 95%
+    interval (bootstrap_difference). weeks_a, weeks_b: outputs of two_step for the two ways of bidding."""
+    keys = ["direction", "week"]
+    both = weeks_a[keys + ["month", "total", "perfect_total"]].merge(
+        weeks_b[keys + ["total"]], on=keys, suffixes=("_a", "_b"))
+    rows = {}
+    for direction, g in both.groupby("direction"):
+        df = pd.DataFrame({"month": g["month"], "paid_a": g["total_a"], "paid_b": g["total_b"],
+                           "perfect": g["perfect_total"]})
+        difference, low, high = bootstrap_difference(df, n_draws, seed)
+        rows[direction] = {"difference": difference, "low": low, "high": high,
+                           "significant": "yes" if low > 0 or high < 0 else "no"}
+    return pd.DataFrame(rows).T
+
+
 def bootstrap_difference(df, n_draws=1000, seed=0):
     """Difference of revenue share between two strategies A and B on the same auctions, with its 95%
     interval. Whole months are drawn at random (with replacement), because auctions close in time look
