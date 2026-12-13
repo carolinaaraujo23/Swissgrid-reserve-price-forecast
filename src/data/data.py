@@ -35,8 +35,7 @@ def build_auctions(offers_path: str | Path = RAW_OFFERS, product: str = "mFRR", 
     auctions['avail'] = auctions.gc + pd.Timedelta(hours=delay_hours)
     auctions['series'] = auctions.freq + '|' + \
         auctions.direction + '|' + \
-        auctions.block.where(auctions.freq != 'weekly',
-                             'week')  # not supposed to have nans but never know
+        auctions.block.where(auctions.freq != 'weekly', 'week')    # block of a weekly auction: 'week'
 
     return auctions.reset_index().sort_values('gc').reset_index(drop=True)  # sort on gc
 
@@ -55,10 +54,6 @@ def save_auctions(
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     auctions.to_parquet(out, index=False)
-
-
-def load_auctions(path: str | Path = AUCTIONS_PATH) -> pd.DataFrame:
-    return pd.read_parquet(path)
 
 
 if __name__ == "__main__":

@@ -5,12 +5,9 @@ from src.evaluation.evaluation import Evaluator
 
 
 def per_auction_errors(preds_by_model, auctions, start_test="2025-01-01", end_test=None):
-    """"1 line per auction × model :
-            auction_id, model, series, freq, direction,
-            block, gc, y, pred, p10, p90, err, abs_err,
-            pinball_q10/50/90, in_80 vs evaluator
-            evaluator only has
-            """
+    """One row per auction × model, on the auctions scored by the Evaluator: the columns of the auction table,
+    log10_pred (and log10_p10 / log10_p90), err = log10_pred − y, abs_err, pinball_q10/q50/q90 and in_80 (actual
+    price inside [p10, p90]; NaN without quantiles), month and week. The group means give the Evaluator scores."""
     ev = Evaluator(actuals=auctions, start_test=start_test, end_test=end_test)
     frames = []
     for name, preds in preds_by_model.items():
@@ -18,7 +15,6 @@ def per_auction_errors(preds_by_model, auctions, start_test="2025-01-01", end_te
         p["model"] = name
         frames.append(ev._merge(p))
     m = pd.concat(frames, ignore_index=True)
-    # m a df for each auction for each model with columnsauction_id, model, y, log10_pred
 
     m["err"] = m["log10_pred"] - m["y"]
     m["abs_err"] = m["err"].abs()
@@ -35,12 +31,11 @@ def per_auction_errors(preds_by_model, auctions, start_test="2025-01-01", end_te
 
 
 def paired_diff(errors, model_a, model_b, metric="abs_err"):
-    """-> d_i per auction with d_i =  = metric(model_A) − metric(model_B)"""
+    """One row per auction with diff = metric(model_a) − metric(model_b) on that auction (negative: A better)."""
     keys = ["auction_id", "freq", "direction", "series", "date", "gc", "month", "week"]
     wide = errors.pivot_table(
         index=keys, columns="model", values=metric).reset_index()
-    # wide is a df wit models as columns and line is one auction defined by keys
-    # keep non-nan for two compared models
+    # one row per auction, one column per model; keep the auctions scored for both models
     wide = wide.dropna(subset=[model_a, model_b])
     wide["diff"] = wide[model_a] - wide[model_b]
     return wide
@@ -48,16 +43,13 @@ def paired_diff(errors, model_a, model_b, metric="abs_err"):
 
 def block_bootstrap_ci(diff, value="diff", block_col="date", group_cols=("freq", "direction"),
                        n_boot=2000, alpha=0.05, seed=0):
-    """ gives an inverval of confidence 1-alpha for error on each auction model A vs model B
-    we create a random experiment with as many repetitions as auctions in a block, compute the mean diff
-    start again for n_boots. take q2.5 and q97.5 to create CI 95
-
-    """
+    """Mean of `value` per group, with its 1 − alpha interval: whole blocks (e.g. delivery days) are drawn at
+    random with replacement n_boot times, so that auctions whose errors move together stay together."""
     rng = np.random.default_rng(seed)
     rows = []
     # group_cols : group in which we compute a separate CI95
     for key, g in diff.groupby(list(group_cols)):
-        # block_cols : what type of objects do we draw, here ex for daily downwwards we draw the whole day (with alle the time blocs)
+        # one row per block (e.g. one delivery day with its 6 time blocks)
         blocks = g.groupby(block_col)[value].agg(["sum", "count"])
         # sums = sum of diff that day, counts = nb of auctions that day
         sums, counts = blocks["sum"].to_numpy(), blocks["count"].to_numpy()
@@ -74,9 +66,9 @@ def block_bootstrap_ci(diff, value="diff", block_col="date", group_cols=("freq",
     return pd.DataFrame(rows)
 
 
-# by group true otherwise the worst are always in daily
 def worst_n(errors, model, n=20, by_group=True):
-    """obtain N worst bids of a model. btw the q50 oof the model and the real price"""
+    """The n largest absolute errors of `model` (per freq × direction by default, otherwise the worst would all be
+    daily auctions), with the error of every model on the same auctions (err_<model>)."""
     e = errors[errors["model"] == model]
     if by_group:
         # sort then keep the n first of each group (groupby.apply would drop freq and direction)
@@ -88,13 +80,16 @@ def worst_n(errors, model, n=20, by_group=True):
     return top.merge(others, on="auction_id", how="left")
 
 
-def error_by(errors, keys=("month",)):
-    """MAE / RMSE / bias / pinball / coverage by model x freq x direction x keys,
-    e.g. keys=["month"], ["block"] or ["regime"]"""
-    g = errors.groupby(["model", "freq", "direction", *keys], observed=True)
-    out = g.agg(n=("err", "size"), mae=("abs_err", "mean"), bias=(
-        "err", "mean"), rmse=("err", lambda s: np.sqrt(np.mean(s ** 2))))
-    for c in ["pinball_q10", "pinball_q50", "pinball_q90", "in_80"]:
-        if c in errors:
-            out[c if c != "in_80" else "coverage_80"] = g[c].mean()
-    return out.reset_index()
+def compare_models(errors, model_a, model_b, metric="abs_err"):
+    """Paired difference A − B of `metric` per freq × direction, with its block-bootstrap 95% interval (blocks:
+    delivery days in daily, months in weekly), also relative to the score of B (mean_rel, ci_low_rel, ci_high_rel),
+    and the winner: model_a or model_b if the interval excludes 0, "tie" otherwise (lower metric is better)."""
+    d = paired_diff(errors, model_a, model_b, metric=metric)
+    ci = pd.concat([block_bootstrap_ci(d[d["freq"] == "daily"], block_col="date"),
+                    block_bootstrap_ci(d[d["freq"] == "weekly"], block_col="month")], ignore_index=True)
+    ref = d.groupby(["freq", "direction"])[model_b].mean().rename("ref").reset_index()
+    ci = ci.merge(ref, on=["freq", "direction"])
+    for c in ["mean", "ci_low", "ci_high"]:
+        ci[c + "_rel"] = ci[c] / ci["ref"]
+    ci["winner"] = np.select([ci["ci_high"] < 0, ci["ci_low"] > 0], [model_a, model_b], default="tie")
+    return ci

@@ -10,7 +10,7 @@ are used to choose f.
 import numpy as np
 import pandas as pd
 
-from src.models.bidding import paid
+from src.models.bidding import paid, two_step
 
 FACTORS = np.round(np.arange(0.50, 1.21, 0.01), 2)      # candidate factors: 0.50, 0.51, ..., 1.20
 
@@ -63,14 +63,8 @@ def add_factor_bid(preds, features, start, end=None, window_months=12):
     return out.drop(columns="bid")
 
 
-def bidding_report(bids):
-    """Per freq x direction: share of the perfect revenue, share of rejected bids, mean factor."""
-    priced = bids[bids["price"].notna()]
-    rows = {}
-    for (freq, direction), g in priced.groupby(["freq", "direction"]):
-        rows[(freq, direction)] = {
-            "revenue_share": paid(g["bid"], g["price"]).sum() / g["price"].sum(),
-            "rejected": (g["bid"] > g["price"]).mean(),
-            "mean_factor": g["factor"].mean(),
-        }
-    return pd.DataFrame(rows).T
+def factor_weeks(preds, features, auctions, start, end=None, window_months=12):
+    """Weeks of the two-step strategy (bidding.two_step) when the factor rule bids in both the weekly and the
+    daily auctions; `preds` gives the auctions and the actual prices (walk-forward output)."""
+    p = add_factor_bid(preds, features, start, end, window_months)
+    return two_step(p, auctions, "factor_bid", "factor_bid")
