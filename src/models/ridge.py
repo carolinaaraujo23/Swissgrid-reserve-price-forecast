@@ -9,7 +9,7 @@ from sklearn.preprocessing import StandardScaler
 from src.evaluation import Evaluator, PredictionValidator, WalkForwardSplitter
 
 import sys
-from src.data.data import ROOT, build_auctions
+from src.data.data import ROOT, build_auctions, prepare_auctions
 from src.features.build_features import LAG_FEATURES, add_lag_features, add_model_features, build_features, lag_columns
 
 FEATURES = ["lag1", "lag2", "lag3"]
@@ -23,13 +23,6 @@ SELECTED_ALPHA = 100.0                  # ridge_selected: alpha chosen in ridge.
 def selected_feature_columns(features):
     """Inputs of ridge_selected (ridge.ipynb § 6): ridge_allfeats_delta + the lag features."""
     return model_feature_columns(features) + LAG_FEATURES
-
-
-def prepare_auctions(auctions, frequencies=("daily", "weekly")):
-    if isinstance(frequencies, str):
-        frequencies = [frequencies]
-    keep = auctions["freq"].isin(frequencies) & ~auctions["auction_id"].str.contains("KORR")
-    return auctions.loc[keep].reset_index(drop=True)
 
 
 def model_feature_columns(features):

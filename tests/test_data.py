@@ -165,3 +165,22 @@ def test_prices_positive_and_single_unit(mfrr_offers):
 def test_weekly_series_key_matches_readme(mfrr_auctions):
     weekly = mfrr_auctions[mfrr_auctions["freq"] == "weekly"]
     assert weekly["series"].str.endswith("|week").all()
+
+
+# --- model table ---------------------------------------------------------------
+
+def test_prepare_auctions_drops_korr_only(mfrr_auctions):
+    from src.data.data import prepare_auctions
+
+    prepared = prepare_auctions(mfrr_auctions)
+    assert not prepared["auction_id"].str.contains("KORR").any()
+    assert "TRL_19_KW42_up" in set(prepared["auction_id"])
+    assert len(prepared) == N_AUCTIONS - 1
+
+
+def test_prepare_auctions_frequency_filter(mfrr_auctions):
+    from src.data.data import prepare_auctions
+
+    weekly = prepare_auctions(mfrr_auctions, "weekly")
+    assert set(weekly["freq"]) == {"weekly"}
+    assert len(weekly) == COUNTS[("weekly", "downwards")] + COUNTS[("weekly", "upwards")] - 1
