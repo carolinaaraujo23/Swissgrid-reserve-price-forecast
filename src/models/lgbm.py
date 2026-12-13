@@ -169,11 +169,13 @@ def selected_features(auctions):
     return features
 
 
-def walk_forward_lgbm_selected(features, start_test=TEST_START, end_test=None, quantiles=QUANTILES):
+def walk_forward_lgbm_selected(features, start_test=TEST_START, end_test=None, quantiles=QUANTILES, extra_inputs=()):
     """lgbm_selected: one walk-forward per frequency (run at the same time), each with its own inputs,
-    LightGBM parameters, weighting and training window. Returns the predictions of both, as walk_forward_lgbm."""
+    LightGBM parameters, weighting and training window. Returns the predictions of both, as walk_forward_lgbm.
+    extra_inputs: columns added to the inputs of both frequencies, to test a new input on top of the final model
+    (e.g. notebooks/lgbm_demand_whatif.ipynb); empty for lgbm_selected itself."""
     jobs = {
-        freq: dict(features=features[features["freq"] == freq], feature_cols=cols,
+        freq: dict(features=features[features["freq"] == freq], feature_cols=cols + list(extra_inputs),
                    make_model=partial(lgbm_quantile_model, **SELECTED_PARAMS[freq]),
                    half_life_months=SELECTED_HALF_LIFE_MONTHS[freq], train_years=SELECTED_TRAIN_YEARS[freq])
         for freq, cols in SELECTED_INPUTS.items()

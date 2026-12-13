@@ -37,7 +37,7 @@ QUANTILES = (0.1, 0.9)
 
 # ridge_selected, chosen per frequency in notebooks/ridge.ipynb (validation 2022–2024):
 # starting point ridge_allfeats_delta (daily) / ridge_lags3_delta (weekly), target delta, one Ridge per direction;
-# inputs after adding (§ 3) and removing (§ 4) groups (see selected_feature_columns); alpha of § 5; bid quantile of § 7
+# inputs after adding (§ 3) and removing (§ 4) groups (see selected_feature_columns); alpha of § 5
 SELECTED_ALPHA = {"daily": 3000.0, "weekly": 100.0}
 
 
