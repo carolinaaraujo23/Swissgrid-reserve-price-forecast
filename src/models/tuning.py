@@ -57,3 +57,21 @@ def summarise(report, reference="default"):
     if reference in table.index:
         table["groups_better"] = (table[groups] < table.loc[reference, groups]).sum(axis=1)
     return table.sort_values("mean")
+
+def pinball_table(report, names=None):
+    """Decision table of the selection notebooks: one row per model of `report` (output of
+    Evaluator.evaluate_many), with the mean pinball loss (q10, q50, q90) of each freq × direction
+    (columns such as "daily upwards") and their mean ("mean"), the column that decides.
+    Rows sorted from the lowest mean, or in the order of `names` if given."""
+    table = summarise(report.assign(config=report["model"]))
+    table = table[[c for c in table.columns if c not in ("mean", "groups_better")] + ["mean"]]
+    return table if names is None else table.loc[list(names)]
+
+
+def rule(a, b, table, scope=None):
+    """Decision rule of the selection notebooks: model a against model b (two rows of a pinball_table),
+    on the columns in `scope` (default: every freq × direction column). a passes if its mean pinball
+    loss is lower."""
+    scope = scope or [c for c in table.columns if c != "mean"]
+    wa, wb = table.loc[a, scope], table.loc[b, scope]
+    return {"mean pinball (a)": wa.mean(), "mean pinball (b)": wb.mean(), "passes": bool(wa.mean() < wb.mean())}
