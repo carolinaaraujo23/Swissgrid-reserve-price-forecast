@@ -1,15 +1,20 @@
 # Swissgrid reserve price forecast
 
-Forecasting the marginal clearing price of Swissgrid's aFRR and mFRR control-power auctions before gate closure. CS-433 ML4Science project (EPFL) in collaboration with Carina Power.
+Forecasting the marginal price of Swissgrid's mFRR reserve auctions (Swissgrid name: TRL, tertiary control power)
+before their gate closure, and using the forecast to choose the price a bidder offers. CS-433 ML4Science project
+(EPFL), in collaboration with Carina Power.
 
-The marginal price of an auction is the price of the most expensive accepted bid (CHF/MW). We predict it for the **daily** (4-hour blocks) and **weekly** auctions, **upwards and downwards**, for both products:
+The marginal price of an auction is the price of the most expensive accepted bid (CHF/MW). We forecast it for the
+daily (4-hour blocks) and weekly auctions, upwards and downwards. The forecast is a set of quantiles of the price
+(LightGBM trained with the pinball loss), compared with a Ridge and with the last known price; a bidder then offers
+one of these quantiles.
 
-- **aFRR** — Swissgrid name SRL, secondary control power (only accepted bids are published)
-- **mFRR** — Swissgrid name TRL, tertiary control power (accepted and rejected bids are published)
+**Start with [`notebooks/models_overview.ipynb`](notebooks/models_overview.ipynb)**: the method, the models and the
+order in which to read the notebooks.
 
 ## Setup
 
-Requires [uv](https://docs.astral.sh/uv/). The Python version is pinned in `.python-version` and uv installs it automatically.
+Requires [uv](https://docs.astral.sh/uv/). The Python version is pinned in `.python-version` and uv installs it.
 
 ```bash
 # install uv (once)
@@ -18,22 +23,21 @@ curl -LsSf https://astral.sh/uv/install.sh | sh                  # macOS / Linux
 
 git clone https://github.com/carolinaaraujo23/Swissgrid-reserve-price-forecast.git
 cd Swissgrid-reserve-price-forecast
-uv sync                     # creates .venv with the exact versions from uv.lock
+uv sync                     # creates .venv with the exact versions of uv.lock
 ```
 
-Run everything through uv (no need to activate the venv):
+Without uv: `pip install -r requirements.txt` (same versions, exported from `uv.lock`), then run the commands below
+with `python` instead of `uv run python`.
 
-```bash
-uv run jupyter lab
-uv run pytest
-uv run python -m src.<module>
-```
-
-Add a dependency with `uv add <package>` (or `uv add --dev <package>` for tools) and commit both `pyproject.toml` and `uv.lock`.
+Run everything from the repository root, through uv: `uv run jupyter lab`, `uv run pytest`,
+`uv run python -m src.<module>`.
 
 ## Data
 
-The data is **not** stored in git. Download the parquet files with the link in the project description (ask Carina Power for a new link if it has expired) and unpack them so that the layout is:
+The data is not stored in git.
+
+Reserve auctions (Carina Power). Download the parquet files with the link of the project description (ask Carina
+Power for a new link if it has expired) and unpack them so that the layout is:
 
 ```
 data/raw/offers/auction_type=mFRR/year=2019/data.parquet
@@ -41,164 +45,109 @@ data/raw/offers/auction_type=mFRR/year=2019/data.parquet
 data/raw/offers/auction_type=aFRR/year=2026/data.parquet
 ```
 
-Each row of the raw data is one **bid**. `src/data/data.py` aggregates them into one row per **auction**, with the target and the time at which the result becomes known. Build the mFRR table once:
+External data (public, used by the final LightGBM and by `lgbm_external.ipynb`):
 
 ```bash
-uv run python -m src.data.data      # writes data/processed/auctions_mFRR.parquet
+uv run python -m data.download_day_ahead     # Swiss day-ahead prices -> data/raw/external/day_ahead_ch.parquet
+uv run python -m data.download_reservoirs    # Swiss reservoir levels -> data/raw/external/reservoirs_ch.csv
 ```
 
-or from Python (default paths are relative to the project root, so this works from any folder, notebooks included):
-
-```python
-from src.data.data import build_auctions, save_auctions, load_auctions
-
-auctions = build_auctions(product="mFRR", delay_hours=2)   # reads data/raw/offers
-save_auctions(auctions)                                     # data/processed/auctions_mFRR.parquet
-auctions = load_auctions()
-```
-
-`build_auctions` reads only the requested product (`"mFRR"` or `"aFRR"`), drops the anticipated auctions and returns a table sorted by gate closure time. **These column names are the team convention**: use them in every module and notebook.
-
-| column | meaning |
-|---|---|
-| `auction_id` | as in the raw data |
-| `date`, `direction`, `freq`, `block` | auction date, up/down, `daily`/`weekly`, 4-hour time block (empty string `''` for weekly) |
-| `gc` | gate closure time (UTC) |
-| `n_bids`, `n_accepted` | number of bids submitted / accepted (`n_accepted = 0` when nothing was bought) |
-| `offered`, `awarded` | total offered and awarded volume (MW) |
-| `supply_ratio` | `offered / awarded`; `NaN` when nothing was bought |
-| `holiday_share`, `day_of_week`, `day_type` | calendar columns of the raw data |
-| `marginal` | marginal price = highest `power_price` among accepted bids (CHF/MW) |
-| `y` | `log10(marginal)`, the modelling target |
-| `avail` | `gc + delay_hours`: the time from which this auction's result may be used as a feature |
-| `series` | `freq\|direction\|block`, with `block` = `week` for weekly auctions (e.g. `daily\|upwards\|08_12`, `weekly\|upwards\|week`): the same product repeated over time. mFRR has 14 series (12 daily, 2 weekly). |
-
-mFRR auctions with no accepted bid are kept, with `marginal` and `y` set to `NaN`: they must still get a prediction, but they are not scored.
-
-Sanity check (asserted in `tests/test_data.py`): mFRR 34,895 auctions (17,040 daily down, 17,034 daily up, 410 weekly down, 411 weekly up), 5,425 of them without any accepted bid.
-
-`TRL_19_KW42_KORR_up` is a second (correction) auction for the same week, direction and gate closure as `TRL_19_KW42_up`. It is kept in the table, since the statement counts include it, but notebooks that need one auction per week and direction drop it. Open team question (`questions.txt`).
-
-The models use `prepare_auctions` (`src/data/data.py`), which keeps the requested frequencies and drops this KORR auction:
+Each row of the raw data is one bid. `src/data/data.py` aggregates them into one row per auction, with the target
+and the time from which the result is known:
 
 ```python
 from src.data.data import build_auctions, prepare_auctions
 
-auctions = prepare_auctions(build_auctions(product="mFRR"), ("daily", "weekly"))
+auctions = build_auctions(product="mFRR")                     # reads data/raw/offers, drops anticipated auctions
+auctions = prepare_auctions(auctions, ("daily", "weekly"))    # keeps these frequencies, drops the KORR correction auction
 ```
 
-## Evaluation
-
-`src/evaluation/evaluation.py` is the harness every model is scored with, so that results are comparable. All metrics are on log10 prices.
-
-```python
-from src.evaluation import Metrics, WalkForwardSplitter, Evaluator, PredictionValidator
-
-# walk-forward: one test month at a time from 2025-01-01
-for train, test in WalkForwardSplitter(start_test="2025-01-01", freq="M").splits(auctions):
-    ...   # train = results known before the month (avail < month start), test = gc in the month
-
-PredictionValidator.validate(preds, expected_ids=test_auction_ids)   # contract of results/PREDICTION_CONTRACT.md
-report = Evaluator(actuals=auctions).evaluate(preds)                  # one row per model x freq x direction
-```
-
-- `Metrics`: MAE, RMSE, pinball loss, p10–p90 coverage.
-- `WalkForwardSplitter`: train only contains results known before each test month (`avail < month start`); test = auctions whose `gc` falls in the month. Train may contain no-buy auctions: drop them before fitting.
-- `PredictionValidator`: required columns, no NaN, prices > 0, no duplicate, p10 ≤ pred ≤ p90; with `expected_ids`, also checks that every test auction (no-buy included) has a prediction.
-- `Evaluator`: takes the full auction table and a prediction file, keeps the test period (`gc ≥ start_test`) and the auctions with a price, and reports MAE / RMSE (plus pinball and coverage when `marginal_price_p10` and `marginal_price_p90` are given) by `freq × direction`. A scorable test auction without a prediction raises an error (`allow_missing=True` to score a partial file). To score weekly only, pass weekly rows on both sides.
-
-**Metrics file.** Every model saves its scores as `results/metrics_<model>.parquet`, where `<model>` is the value of the `model` column of its prediction file. So that all files can be stacked into one comparison table:
-
-- produce it **only with `Evaluator.evaluate`**, never by hand;
-- one row per `model × freq × direction`, with the columns of `EvaluationRow`:
+Columns of the auction table (team convention, used in every module and notebook):
 
 | column | meaning |
 |---|---|
-| `model`, `freq`, `direction` | group |
-| `n` | number of scored auctions (test period, with a price) |
-| `mae`, `rmse` | error of `log10(pred) - log10(actual)` |
-| `pinball_q10`, `pinball_q50`, `pinball_q90` | pinball loss in log10; empty without `marginal_price_p10` / `marginal_price_p90` |
-| `coverage_80` | share of actual prices inside [p10, p90] (target ≈ 0.80); empty without p10 / p90 |
+| `auction_id` | as in the raw data |
+| `date`, `direction`, `freq`, `block` | delivery date, up/down, `daily`/`weekly`, 4-hour block (`''` for weekly) |
+| `gc` | gate closure time (UTC) |
+| `n_bids`, `n_accepted`, `offered`, `awarded` | bids submitted / accepted, volume offered / bought (MW) |
+| `supply_ratio` | `offered / awarded` (`NaN` when nothing was bought) |
+| `holiday_share`, `day_of_week`, `day_type` | calendar columns of the raw data |
+| `marginal` | marginal price: highest accepted bid (CHF/MW); `NaN` when nothing was bought |
+| `y` | `log10(marginal)`, the modelling target |
+| `avail` | `gc` + 2 hours: the time from which the result of this auction may be used as an input |
+| `series` | `freq\|direction\|block` (block `week` for weekly auctions): the same product repeated over time |
 
-`*.parquet` is git-ignored: metrics files stay local until the team settles the results format.
+Auctions without purchase (no-buy) are kept with `y = NaN`: they get a prediction but are not scored.
+`TRL_19_KW42_KORR_up` is a second (correction) auction of the same week; `prepare_auctions` drops it.
 
-**Per-auction analysis.** `src/evaluation/analysis.py` keeps the error of every auction instead of the
-group means, to compare models and inspect errors (used in `notebooks/model_comparison.ipynb`):
+## Reproduce the results
 
-- `per_auction_errors(preds_by_model, auctions)`: one row per auction × model, on the auctions scored by the
-  `Evaluator`, with `err = log10(pred) − log10(actual)`, `abs_err`, `pinball_q10/q50/q90`, `in_80` (NaN without
-  p10 / p90), `month` and `week`; the group means give back the `Evaluator` scores;
-- `paired_diff(errors, model_a, model_b, metric="abs_err")`: `diff = metric(A) − metric(B)` on the same
-  auctions (negative: A better);
-- `block_bootstrap_ci(diff, block_col="date")`: 95% interval of the mean `diff` by `freq × direction`, drawing
-  whole blocks (delivery days for daily, months for weekly) so that auctions whose errors move together stay
-  together;
-- `worst_n(errors, model, n=20)`: the largest errors of a model per group, with the error of every model on
-  the same auctions;
-- `error_by(errors, keys)`: MAE, RMSE, bias, pinball and coverage by any key (`month`, `block`, …).
+From the repository root, once the data is in place:
 
-**Leakage-safe lag.** `src/features/lags.py` provides `LeakageSafeLag`: for each auction, `y_lag1` is the `y` of the most recent auction of the same `series` whose result was known at its gate closure (`avail ≤ gc`), skipping no-buy auctions. Auctions closing in the same sitting never see each other. `series_col` sets the grouping column.
-
-## Baseline
-
-`src/models/baseline.py`, class `PreviousKnownAuctionBaseline` (sklearn-like `fit` / `predict` / `evaluate` / `save`): the forecast for an auction is the marginal price of the latest **known** auction of the same series (`10 ** y_lag1`), not simply the previous delivery date. `fit` only stores the history, since the baseline learns nothing; `predict` never uses a result published after the auction's gate closure.
-
-```bash
-uv run python -m src.models.baseline   # build table, predict, validate, evaluate, save
-```
-
-Outputs in `results/` (git-ignored, as all `*.parquet`): `predictions_baseline.parquet` (8,316 mFRR test auctions, no-buy included) and `metrics_baseline.parquet`.
-
-On the mFRR test period (2025-01-01 → end of data), every auction has a known price in its series: no fallback rule is needed (0 of 8,316).
-
-| freq | direction | n scored | MAE (log10) | RMSE (log10) |
-|---|---|---|---|---|
-| daily | downwards | 4,013 | 0.149 | 0.244 |
-| daily | upwards | 4,055 | 0.182 | 0.315 |
-| weekly | downwards | 96 | 0.079 | 0.132 |
-| weekly | upwards | 96 | 0.067 | 0.109 |
-
-A MAE of 0.15 in log10 means a typical error by a factor 10^0.15 ≈ 1.4. Every model must report its scores next to these.
-
-## Models
-
-**[`notebooks/models_overview.ipynb`](notebooks/models_overview.ipynb) describes every model**: inputs,
-hyperparameters, training, validation rules, metrics and the choices made. Start there.
-
-All choices are made on the **validation period 2022–2024** with the same monthly walk-forward as the test;
-2025 is kept for the final evaluation. A change is kept only if it lowers the mean pinball loss
-(q10, q50, q90), is better in at least 3 of the 4 `freq × direction` groups and does not lower the bidding
-revenue.
-
-| model | code | role |
+| step | command | time |
 |---|---|---|
-| `baseline` | `src/models/baseline.py` | last known price of the same series |
-| `ridge_selected` | `src/models/ridge.py` | linear reference: lags + block / day-type one-hots + lag features, target y − lag1, `alpha = 100`; inputs selected with the same procedure as LightGBM |
-| **`lgbm_calendar2`** | `src/models/lgbm.py` | **final model**: LightGBM quantile (p10, p50, p90), target y − lag1, inputs: lags, one-hots, lag features, other-direction features, `day_of_week`, `month` |
+| 1. predictions of the final models (validation and test, every quantile), read by the evaluation notebooks | `uv run python -m src.models.predict` | several minutes |
+| 2. deliverable files of the test period (`results/predictions_<model>.parquet`, `results/metrics_<model>.parquet`) | `uv run python -m src.models.baseline`, `uv run python -m src.models.ridge`, `uv run python -m src.models.lgbm` | a few minutes |
+| 3. notebooks, in this order | see below | |
+| 4. tests | `uv run pytest` | under a minute |
 
-```bash
-uv run python -m src.models.ridge                  # ridge_selected (or name variants as arguments)
-uv run python -m src.models.lgbm lgbm_calendar2    # final model; without argument: every variant of __main__
-```
-
-Both write `results/predictions_<model>.parquet` and `results/metrics_<model>.parquet` for the test period.
-
-The features are built in `src/features/build_features.py` (prices of the past auctions, calendar,
-awarded quantities) and `src/features/external.py` (day-ahead prices, reservoir levels), always with
-`avail <= gc`. Each feature group is a constant (`LAG_FEATURES`, `OTHER_DIRECTION_FEATURES`,
-`CALENDAR_FEATURES2`, …) added to the model inputs.
+Notebooks (`notebooks/`), in the order of the analysis:
 
 | notebook | content |
 |---|---|
-| `ridge.ipynb` | Ridge variants; input and `alpha` selection (same rule as LightGBM); Ridge with the LightGBM inputs; bid quantile |
-| `lgbm.ipynb` | LightGBM vs Ridge vs baseline; inputs from the prices (§ 7–8); final model; bid quantile (p20 daily, p10 weekly) |
-| `lgbm_tuning.ipynb` | hyperparameters, recent-sample weighting, training window (all kept at default) |
-| `lgbm_external.ipynb` | day-ahead prices and reservoir levels (not kept) |
-| `lgbm_orderbook.ipynb` | awarded quantities of the past auctions (not kept) |
-| `model_comparison.ipynb` | test period: baseline vs Ridge vs LightGBM, paired errors with block-bootstrap intervals, errors by month / block / regime, 20 worst errors, gain and SHAP |
+| `models_overview.ipynb` | method, models, inputs and choices: read first |
+| `data_exploration.ipynb` | what in the data matters for the forecast |
+| `ridge.ipynb` | Ridge: starting point, inputs and penalty, chosen on the validation period |
+| `lgbm.ipynb` | LightGBM: starting point and inputs |
+| `lgbm_external.ipynb` | LightGBM: external data (day-ahead prices, reservoir levels), with an audit of publication times |
+| `lgbm_tuning.ipynb` | LightGBM: hyperparameters, recent-sample weighting, training window |
+| `model_comparison.ipynb` | test period: forecast errors, significance, worst errors, inputs used |
+| `quantile_bidding.ipynb` | test period: which quantile to bid and the revenue of a bidder |
+| `lgbm_demand_whatif.ipynb` | aside: what if the volume demanded by Swissgrid were known before the gate closure |
+| `carina_comparison.ipynb` | aside: our bids against the factor rule used by Carina Power |
 
-`src/models/tuning.py` holds the tuning and bidding helpers; `walk_forward_lgbm_many` (`lgbm.py`) runs
-several walk-forwards at the same time.
+The selection notebooks (`ridge`, `lgbm`, `lgbm_external`, `lgbm_tuning`) rerun their walk-forwards and take a
+while; `model_comparison`, `quantile_bidding` and `carina_comparison` only read the predictions of step 1.
+
+## Code organisation
+
+```
+data/
+  raw/                 original data, read-only (git-ignored)
+  processed/           derived tables (git-ignored)
+  download_*.py        download of the external data
+src/
+  data/data.py         auction table and target (team convention)
+  features/            lags.py: leakage-safe lag; build_features.py: inputs from past auctions;
+                       external.py: day-ahead prices and reservoir levels, from their publication time
+  evaluation/          evaluation.py: walk-forward splits, metrics, evaluator, prediction validator;
+                       analysis.py: per-auction errors, paired differences, block bootstrap
+  models/              baseline.py, ridge.py, lgbm.py: the three models (final settings as constants);
+                       predict.py: predictions of the final models; parallel.py: walk-forward on several cores;
+                       bidding.py: revenue of a bid, two-step strategy; calibration.py: share of prices below
+                       each quantile; factor.py: factor rule of Carina Power; tuning.py: helpers of lgbm_tuning
+notebooks/             analysis notebooks (see above); they import their code from src/
+tests/                 unit tests (pytest)
+results/               predictions and metric tables (parquet files git-ignored); PREDICTION_CONTRACT.md
+figures/               figures of the notebooks
+reports/               final report
+```
+
+`data/export.ipynb` and `results/export.ipynb` are small utilities that export tables to CSV / Excel; they are
+not part of the pipeline.
+
+## Evaluation
+
+Every model is scored with the same code (`src/evaluation/evaluation.py`), on log10 prices:
+
+- `WalkForwardSplitter`: one month at a time; the training data only contains results known before the month
+  starts (`avail < month start`).
+- `Evaluator`: MAE, RMSE, pinball loss (q10, q50, q90) and p10–p90 coverage, by `freq × direction`, on the auctions
+  with a price.
+- `PredictionValidator`: checks a prediction file against `results/PREDICTION_CONTRACT.md` (columns, no NaN,
+  positive prices, p10 ≤ prediction ≤ p90, one prediction per test auction).
+
+Validation period 2022–2024 for every choice; test period 2025 → end of the data, used once.
 
 ## Tests
 
@@ -210,58 +159,52 @@ uv run pytest tests/test_leakage.py        # one file
 | file | what it checks |
 |---|---|
 | `test_data.py` | auction table against the statement counts, duplicates, UTC, no-buy handling, series keys |
-| `test_evaluation.py` | metrics, walk-forward boundaries, evaluator and validator on hand-made tables |
-| `test_leakage.py` | `LeakageSafeLag` on the statement's edge cases (same sitting, Monday/Tuesday, exact 2-hour boundary, same series only) and on real data (shuffling or deleting the future does not change past lags) |
-| `test_baseline.py` | baseline forecast, prediction contract, future perturbation |
-| `test_features.py` | price lags, lag / rolling / calendar / cross-series / awarded features: values, same sitting, no self-reference, future perturbation; Ridge |
-| `test_external.py` | day-ahead and reservoir publication times, future perturbation |
-| `test_lgbm.py` | LightGBM: no quantile crossing, tree grid, weighting, training window, future perturbation |
-| `test_tuning.py` | tuning factory, pay-as-bid rules, bidding summary, `summarise` |
-| `test_analysis.py` | per-auction errors against the `Evaluator`, paired differences, block bootstrap (coverage, reproducibility, wider with correlated blocks), worst errors, `error_by` |
+| `test_leakage.py` | leakage-safe lag: same sitting, exact 2-hour boundary, same series only, future perturbation |
+| `test_features.py`, `test_external.py` | inputs from past auctions and external data: values, publication times, future perturbation |
+| `test_evaluation.py`, `test_analysis.py` | metrics, walk-forward boundaries, evaluator, validator, per-auction errors, block bootstrap |
+| `test_baseline.py`, `test_lgbm.py` | baseline and LightGBM: forecasts, quantile order, future perturbation |
+| `test_parallel.py`, `test_predict.py` | parallel walk-forward equals the sequential one; prediction files |
+| `test_bidding.py`, `test_calibration.py`, `test_factor.py`, `test_tuning.py` | revenue of a bid, two-step strategy, calibration, factor rule, tuning helpers |
 
 Tests that need the raw data are skipped when `data/raw/offers` is missing.
 
-## Repository structure
-
-```
-data/
-  raw/            original data, read-only (git-ignored)
-  processed/      derived tables, rebuilt by code (git-ignored)
-src/
-  data/           data.py: auction table and target (team convention)
-  features/       lags.py: leakage-safe lag; build_features.py: model features; external.py: day-ahead, reservoirs
-  evaluation/     evaluation.py: walk-forward splits, metrics, evaluator, validator; analysis.py: per-auction errors, bootstrap
-  models/         baseline.py, ridge.py, lgbm.py, tuning.py
-notebooks/        exploration (EDA) and model notebooks (see models_overview.ipynb); import code from src/
-tests/            unit tests (pytest)
-results/          prediction files and metric tables; PREDICTION_CONTRACT.md
-figures/          plots
-reports/          final report
-```
-
 ## Project rules
 
-These come from the project description and apply to every model:
+From the project description, for every model:
 
-- **Scope.** Daily and weekly auctions, both directions. Drop the anticipated auctions (`auction_frequency == "weekly_anticipated"` / `is_anticipated == True`).
-- **Target.** `marginal_price` = highest `power_price` among accepted bids of an `auction_id`. mFRR auctions with no accepted bid have no target and are excluded. Work in `log10` of the price (very skewed distribution).
-- **No leakage.** A prediction for auction A may only use data published before A's `gate_closure_time_utc`. An auction's result counts as known only **2 hours after its own gate closure**, so auctions closing in the same sitting never see each other.
-- **Walk-forward evaluation.** Test period: 2025-01-01 to the end of the data. Before each test month, retrain only on data already known.
-- **Baseline first.** Previous auction of the same series (product, direction, frequency, time block). Report it next to every model.
-- **Metrics** by frequency and direction: MAE and RMSE of `log10(pred) - log10(actual)`; for quantile forecasts, p10–p90 coverage (target ≈ 80 %) and pinball loss.
-- Daily and weekly prices are not directly comparable: a weekly price covers 42 four-hour blocks.
+- Scope: daily and weekly auctions, both directions; anticipated auctions dropped.
+- Target: `marginal_price` = highest `power_price` among the accepted bids of an auction; auctions without an
+  accepted bid have no target and are not scored. Work in log10 of the price.
+- No leakage: a prediction for auction A only uses data published before A's gate closure. An auction result
+  counts as known 2 hours after its own gate closure, so auctions closing in the same sitting never see each other.
+- Walk-forward evaluation: test period 2025-01-01 to the end of the data; before each test month, retrain only on
+  data already known.
+- Baseline first: the previous known auction of the same series, reported next to every model.
+- Metrics by frequency and direction: MAE and RMSE of `log10(pred) − log10(actual)`; for quantile forecasts,
+  p10–p90 coverage (target 80%) and pinball loss.
 
 ## Deliverable
 
-One row per test auction, saved in `results/` (parquet or CSV):
+One row per test auction, in `results/predictions_<model>.parquet` (step 2 above):
 
 | column | meaning |
 |---|---|
 | `auction_id` | as in the data |
 | `marginal_price_pred` | point forecast (CHF/MW) |
-| `marginal_price_p10`, `marginal_price_p90` | 10 % and 90 % quantiles (optional) |
+| `marginal_price_p10`, `marginal_price_p90` | 10% and 90% quantiles |
 | `model` | short model name |
 
-## Contributing
+## External libraries and data
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for branch names, commit messages and pull-request reviews.
+Libraries (exact versions in `uv.lock` and `requirements.txt`):
+[pandas](https://pandas.pydata.org) and [PyArrow](https://arrow.apache.org/docs/python/) (data),
+[NumPy](https://numpy.org), [scikit-learn](https://scikit-learn.org) (Ridge, standardisation),
+[LightGBM](https://lightgbm.readthedocs.io) (quantile gradient boosting),
+[joblib](https://joblib.readthedocs.io) (parallel walk-forwards), [Matplotlib](https://matplotlib.org) (figures),
+[Jupyter](https://jupyter.org) (notebooks), [pytest](https://pytest.org) (tests).
+
+Data:
+- reserve auction bids: Swissgrid, provided by Carina Power;
+- Swiss day-ahead prices: [Energy-Charts](https://www.energy-charts.info) (Fraunhofer ISE), CC BY 4.0;
+- Swiss reservoir levels: Swiss Federal Office of Energy (BFE), dataset ogd17 on
+  [opendata.swiss](https://opendata.swiss).
