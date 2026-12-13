@@ -1,16 +1,10 @@
-"""Revenue of a bidder who offers a predicted quantile in every auction (pay-as-bid).
-
-A bid is accepted when it is at or below the marginal price, and is then paid its own price.
-A rejected bid, or an auction without purchase (no-buy), pays nothing.
-All prices in the walk-forward outputs are log10 prices.
-"""
 import numpy as np
 import pandas as pd
 
 
 def paid(bid, price):
     """Revenue of each auction, bid and price in CHF/MW: the bid when bid <= price, 0 otherwise
-    (also 0 when the price is NaN, i.e. no purchase)."""
+    (also 0 when the price is NaN, aka no purchase)"""
     bid, price = np.asarray(bid, dtype=float), np.asarray(price, dtype=float)
     return np.where(bid <= price, bid, 0.0)
 
