@@ -29,3 +29,6 @@ firsttests.ipynb
 #Project description
 statement.md
 roadmap.md
+
+# LibreOffice lock files
+.~lock*
