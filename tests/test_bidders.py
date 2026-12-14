@@ -1,10 +1,15 @@
-"""Tests of src/models/bidders.py: weekly table, score, cheater, and no bidder using future prices."""
+"""Tests of src/models/bidders.py: weekly table, score, hindsight ceilings, and no bidder using future prices."""
 import numpy as np
 import pandas as pd
 import pytest
 
 from src.data.data import prepare_auctions
-from src.models.bidders import cheater_bid, share, weekly_auctions
+from src.models.bidders import (
+    best_box_factor_bid,
+    best_fixed_factor_bid,
+    share,
+    weekly_auctions,
+)
 from src.models.rl_bidder import EDGES_5, rl_bid
 
 
@@ -28,12 +33,13 @@ def test_bid_at_the_marginal_price_wins():
     assert share(weekly, weekly["marginal"] + 0.01).iloc[0] == 0      # just above: nothing
 
 
-def test_cheater_earns_at_least_any_single_factor():
+def test_hindsight_bids_are_ceilings():
     weekly = make_weekly(1000 * np.cumprod(np.r_[1, np.random.default_rng(0).uniform(0.7, 1.2, 40)]))
     weekly = weekly[weekly["last_price"].notna()]
-    best = share(weekly, cheater_bid(weekly))
-    for f in (0.6, 0.8, 0.9, 1.0):
-        assert (share(weekly, f * weekly["last_price"]) <= best + 1e-9).all()
+    fixed, per_box = share(weekly, best_fixed_factor_bid(weekly)), share(weekly, best_box_factor_bid(weekly))
+    for f in (0.6, 0.8, 0.9, 1.0):          # no single factor beats the best fixed factor
+        assert (share(weekly, f * weekly["last_price"]) <= fixed + 1e-9).all()
+    assert (fixed <= per_box + 1e-9).all()  # a factor per box can only do better than one for all
 
 
 # --- no bidder may use a price that was not published yet (real data) -----------------------------------
