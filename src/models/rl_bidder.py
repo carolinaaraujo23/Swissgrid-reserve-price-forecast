@@ -26,26 +26,29 @@ EDGES_5 = (-0.10, -0.05, 0.05, 0.10)                    # also splits a 5-10 % m
 
 
 def rl_bid(weekly, last_learn_year, feedback="outcome", edges=EDGES_3, epsilon=0.2, passes=50, seed=0,
-           factors=FACTORS):
+           factors=FACTORS, situation=None):
     """Bids for every week after last_learn_year (Series, index = rows of weekly).
-    weekly: from bidders.weekly_auctions (needs year, gc, avail, direction, marginal, last_price)."""
+    weekly: from bidders.weekly_auctions (needs year, gc, avail, direction, marginal, last_price).
+    situation: optional name of a column of weekly with each week's box (0, 1, 2, ...), e.g. from LightGBM's
+    forecast; weeks without one are skipped. By default the box is the last move, cut by `edges`."""
     factors = np.asarray(factors)
     table = weekly.sort_values("gc")
     table = table.assign(move=np.log(table["last_price"] / table.groupby("direction")["last_price"].shift(1)),
                          ratio=table["marginal"] / table["last_price"])
-    table = table[table["move"].notna()]
+    table["box"] = np.digitize(table["move"], edges) if situation is None else table[situation]
+    table = table[table["move"].notna() & table["box"].notna()]
+    n_boxes = len(edges) + 1 if situation is None else int(table["box"].max()) + 1
 
     bids = {}
     for i, (direction, g) in enumerate(table.groupby("direction")):
         rng = np.random.default_rng([seed, i])
-        q = np.zeros((len(edges) + 1, len(factors)))       # score table: situation x factor
-        count = np.zeros((len(edges) + 1, len(factors)))   # how often each score was updated
+        q = np.zeros((n_boxes, len(factors)))       # score table: situation x factor
+        count = np.zeros((n_boxes, len(factors)))   # how often each score was updated
 
         # practise on the learning years
         practice = g[g["year"] <= last_learn_year]
-        situations = np.digitize(practice["move"], edges)
         for _ in range(passes):
-            for s, ratio in zip(situations, practice["ratio"]):
+            for s, ratio in zip(practice["box"].astype(int), practice["ratio"]):
                 a = rng.integers(len(factors)) if rng.random() < epsilon else np.argmax(q[s])
                 update_scores(q, count, factors, feedback, s, a, ratio)
 
@@ -55,7 +58,7 @@ def rl_bid(weekly, last_learn_year, feedback="outcome", edges=EDGES_3, epsilon=0
             for w in [w for w in waiting if w[0] <= row.gc]:
                 update_scores(q, count, factors, feedback, *w[1:])
             waiting = [w for w in waiting if w[0] > row.gc]
-            s = np.digitize(row.move, edges)
+            s = int(row.box)
             a = np.argmax(q[s])
             bids[row.Index] = factors[a] * row.last_price
             waiting.append((row.avail, s, a, row.ratio))
