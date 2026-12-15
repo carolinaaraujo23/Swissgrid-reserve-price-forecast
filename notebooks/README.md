@@ -1,7 +1,7 @@
 # notebooks
 
 Start Jupyter from the repository root (`uv run jupyter lab`); every notebook imports its code from `src/`.
-The method, models and inputs are described in the main [README](../README.md). Suggested reading order:
+The method, models and inputs are described in [METHOD.md](../METHOD.md). Suggested reading order:
 
 | # | Notebook | Question |
 |---|---|---|
