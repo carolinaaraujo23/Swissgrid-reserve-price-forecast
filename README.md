@@ -125,9 +125,8 @@ src/
                        each quantile; factor.py: factor rule of Carina Power; tuning.py: helpers of lgbm_tuning
 notebooks/             analysis notebooks (see above); they import their code from src/
 tests/                 unit tests (pytest)
-results/               predictions and metric tables (parquet files git-ignored); PREDICTION_CONTRACT.md
+results/               predictions and metric tables (parquet files git-ignored) and the prediction contract (README.md)
 figures/               figures of the notebooks
-reports/               final report
 ```
 
 `data/export.ipynb` and `results/export.ipynb` are small utilities that export tables to CSV / Excel; they are
@@ -141,7 +140,7 @@ Every model is scored with the same code (`src/evaluation/evaluation.py`), on lo
   starts (`avail < month start`).
 - `Evaluator`: MAE, RMSE, pinball loss (q10, q50, q90) and p10–p90 coverage, by `freq × direction`, on the auctions
   with a price.
-- `PredictionValidator`: checks a prediction file against `results/PREDICTION_CONTRACT.md` (columns, no NaN,
+- `PredictionValidator`: checks a prediction file against `results/README.md` (columns, no NaN,
   positive prices, p10 ≤ prediction ≤ p90, one prediction per test auction).
 
 Validation period 2022–2024 for every choice; test period 2025 → end of the data, used once.
