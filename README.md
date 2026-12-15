@@ -34,9 +34,7 @@ Run everything from the repository root, through uv: `uv run jupyter lab`, `uv r
 
 ## Data
 
-Where do we store the data for the TAs ?
-
-The layout is:
+The data is **not** stored in git. Download the parquet files with the link in the project description and unpack them so that the layout is:
 
 ```
 data/raw/offers/auction_type=mFRR/year=2019/data.parquet
@@ -202,8 +200,4 @@ Libraries (exact versions in `uv.lock` and `requirements.txt`):
 [joblib](https://joblib.readthedocs.io) (parallel walk-forwards), [Matplotlib](https://matplotlib.org) (figures),
 [Jupyter](https://jupyter.org) (notebooks), [pytest](https://pytest.org) (tests).
 
-Data:
-- reserve auction bids: Swissgrid, provided by Carina Power;
-- Swiss day-ahead prices: [Energy-Charts](https://www.energy-charts.info) (Fraunhofer ISE), CC BY 4.0;
-- Swiss reservoir levels: Swiss Federal Office of Energy (BFE), dataset ogd17 on
-  [opendata.swiss](https://opendata.swiss).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for branch names, commit messages and pull-request reviews.
