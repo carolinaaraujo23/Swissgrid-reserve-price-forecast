@@ -1,7 +1,9 @@
-import pandas as pd
-import numpy as np
-import pyarrow.parquet as pq
+"""Auction table: one row per Swissgrid reserve auction, built from the raw offers in data/raw/offers."""
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW_OFFERS = ROOT / "data" / "raw" / "offers"
@@ -9,6 +11,11 @@ AUCTIONS_PATH = ROOT / "data" / "processed" / "auctions_mFRR.parquet"
 
 
 def build_auctions(offers_path: str | Path = RAW_OFFERS, product: str = "mFRR", delay_hours: float = 2) -> pd.DataFrame:
+    """One row per auction of `product` (anticipated auctions removed), sorted by gate closure (gc).
+
+    marginal: price of the most expensive accepted bid (NaN when nothing was bought), y = log10(marginal),
+    avail = gc + delay_hours (when the result is published), series = freq|direction|block.
+    """
     table = pq.read_table(offers_path, filters=[
                           ("auction_type", "==", product)])
     offers = table.to_pandas()
@@ -41,6 +48,7 @@ def build_auctions(offers_path: str | Path = RAW_OFFERS, product: str = "mFRR", 
 
 
 def prepare_auctions(auctions: pd.DataFrame, frequencies=("daily", "weekly")) -> pd.DataFrame:
+    """Keep the auctions of `frequencies` ("daily", "weekly" or both) and drop the 2019 correction auction (KORR)."""
     if isinstance(frequencies, str):
         frequencies = [frequencies]
     keep = auctions["freq"].isin(frequencies) & ~auctions["auction_id"].str.contains("KORR")
@@ -51,6 +59,7 @@ def save_auctions(
     auctions: pd.DataFrame,
     out_path: str | Path = AUCTIONS_PATH,
 ) -> None:
+    """Save the auction table as parquet (data/processed/auctions_mFRR.parquet by default)."""
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     auctions.to_parquet(out, index=False)
