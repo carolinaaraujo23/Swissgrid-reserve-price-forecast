@@ -2,13 +2,16 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from IPython.display import display
 
 from src.data.data import ROOT
+from src.evaluation import to_contract
 from src.evaluation.analysis import compare_models
 from src.models.bidders import share
 from src.models.bidding import revenue_share
 from src.models.factor import factor_bids
 from src.models.rl_bidder import EDGES_3, rl_bid
+from src.models.tuning import pinball_table
 
 # --- used in data_exploration.ipynb ----------------------------------------------------------------------
 
@@ -63,6 +66,100 @@ def contribution_shares(contrib_rows, group=None):
         mean_abs = c.abs().mean()
         shares[key] = mean_abs / mean_abs.sum()
     return pd.DataFrame(shares).rename_axis(columns=["freq", "direction"])
+
+
+# --- used in lgbm.ipynb, ridge.ipynb, lgbm_tuning.ipynb and lgbm_external.ipynb ---------------------------
+
+BEST = "background-color: #c6efce; color: #006100; font-weight: bold"   # best value (green)
+
+
+def _best(values, metric):
+    """Green on the best value: lowest error, coverage closest to 0.80, highest revenue."""
+    v = pd.to_numeric(pd.Series(values), errors="coerce")
+    if metric.startswith("coverage"):
+        score = (v - 0.80).abs()
+    elif metric.startswith(("mae", "rmse", "pinball")):
+        score = v
+    else:
+        score = -v
+    return [BEST if s == score.min() else "" for s in score]
+
+
+def green(table, metric, axis=0):
+    """Table with the best value of each column (axis=0) or row (axis=1) in green."""
+    return table.style.apply(lambda s: _best(s, metric), axis=axis).format(_fmt(metric), na_rep="")
+
+
+def green_min(table, fmt="{:.4f}"):
+    """Lowest mean pinball loss in green (the only column that decides); the directions are shown for information."""
+    return table.style.highlight_min(axis=0, subset=["mean"], props=BEST).format(fmt)
+
+
+def green_coverage(table):
+    """Coverage closest to 0.80 in each column in green."""
+    def closest(col):
+        d = (col - 0.80).abs()
+        return [BEST if v == d.min() else "" for v in d]
+    return table.style.apply(closest, axis=0).format("{:.1%}")
+
+
+def show_and_choose(results, what):
+    """Display the tables and return {freq: setting with the lowest mean pinball loss}."""
+    best = {}
+    for f, (pin, cov) in results.items():
+        display(green_min(pin).set_caption(f"{f}: mean pinball loss (q10, q50, q90)"))
+        display(green_coverage(cov).set_caption(f"{f}: coverage of [p10, p90] (target 80%)"))
+        best[f] = pin["mean"].idxmin()
+    print(f"{what} kept:", best)
+    return best
+
+
+def by_freq(report, metric="mae"):
+    """Score of each model per frequency, over all its scored auctions (the two directions together).
+    MAE and pinball: mean of the two directions weighted by their number of auctions; RMSE: same on the squares."""
+    r = report.copy()
+    r["_w"] = (r["rmse"] ** 2 if metric == "rmse" else r[metric]) * r["n"]
+    g = r.groupby(["model", "freq"])[["_w", "n"]].sum()
+    out = (g["_w"] / g["n"]).unstack("freq")
+    return out ** 0.5 if metric == "rmse" else out
+
+
+def with_both(table, report, metric):
+    """Per-direction table (columns freq × direction) plus one column per frequency for both directions."""
+    b = by_freq(report, metric)
+    b.columns = pd.MultiIndex.from_tuples([(f, "both") for f in b.columns], names=table.columns.names)
+    return table.join(b)
+
+
+def model_table(evaluators, preds_by_name, freq, suffix):
+    """Decision table (src/models/tuning.py) of these models on the validation auctions of `freq`.
+    suffix: "lgbm" or "ridge" (end of the prediction columns)."""
+    report = evaluators[freq].evaluate_many({n: to_contract(p, n, suffix=suffix) for n, p in preds_by_name.items()})
+    return pinball_table(report)
+
+
+def tables(evaluators, preds, names, freqs):
+    """Per frequency: mean pinball loss per direction and over both (one row per setting), and coverage."""
+    out = {}
+    for f in freqs:
+        report = evaluators[f].evaluate_many({n: to_contract(preds[(f, n)], n, suffix="lgbm") for n in names})
+        pin = pinball_table(report, names)
+        cov = report.pivot_table(index="model", columns="direction", values="coverage_80").loc[list(names)]
+        out[f] = (pin, cov)
+    return out
+
+
+def varying_cols(features, cols):
+    """The columns of `cols` that are not constant in `features` (the auctions of one frequency): a constant
+    input brings nothing."""
+    return [c for c in cols if features[c].nunique(dropna=True) > 1]
+
+
+def varying_groups(features, cols):
+    """Directions of `features` (the auctions of one frequency) in which at least one of `cols` is not constant
+    (e.g. 'daily upwards')."""
+    return [f"{fr} {d}" for (fr, d), g in features.groupby(["freq", "direction"])
+            if (g[cols].nunique(dropna=True) > 1).any()]
 
 
 # --- used in lgbm.ipynb ----------------------------------------------------------------------------------
