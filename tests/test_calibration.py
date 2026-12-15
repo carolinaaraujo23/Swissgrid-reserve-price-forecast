@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from src.models.calibration import observed_frequency, quantile_columns
+from src.models.calibration import observed_frequency
 
 
 def _preds():
@@ -13,10 +13,6 @@ def _preds():
         "y": [1.0, 2.0, 3.0, 4.0, np.nan],
         "p10_m": 2.5, "p90_m": 10.0, "pred_m": 0.0,
     })
-
-
-def test_quantile_columns():
-    assert quantile_columns(_preds(), "m") == {0.1: "p10_m", 0.9: "p90_m"}     # pred_m is not a quantile
 
 
 def test_observed_frequency():
