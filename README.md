@@ -34,10 +34,9 @@ Run everything from the repository root, through uv: `uv run jupyter lab`, `uv r
 
 ## Data
 
-The data is not stored in git.
+Where do we store the data for the TAs ?
 
-Reserve auctions (Carina Power). Download the parquet files with the link of the project description (ask Carina
-Power for a new link if it has expired) and unpack them so that the layout is:
+The layout is:
 
 ```
 data/raw/offers/auction_type=mFRR/year=2019/data.parquet

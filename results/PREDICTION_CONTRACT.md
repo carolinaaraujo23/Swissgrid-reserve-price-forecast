@@ -11,7 +11,7 @@ Recommended columns :
 - marginal_price_p10  : float, CHF/MW
 - marginal_price_p90  : float, CHF/MW
 
-Validation rules (check by validator) :
+Validation rules :
 - no NaN in marginal_price_pred
 - marginal_price_pred > 0
 - p10 ≤ pred ≤ p90
