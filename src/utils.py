@@ -1,11 +1,35 @@
 """Small helpers used by the notebooks, grouped by the notebook(s) that use them."""
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from src.data.data import ROOT
+from src.evaluation.analysis import compare_models
 from src.models.bidders import share
 from src.models.bidding import revenue_share
 from src.models.factor import factor_bids
 from src.models.rl_bidder import EDGES_3, rl_bid
+
+# --- used in data_exploration.ipynb ----------------------------------------------------------------------
+
+def shade_periods(ax, end, val_start="2022-01-01", test_start="2025-01-01"):
+    """Validation (light grey) and test (darker grey) periods on a time axis."""
+    val_start, test_start = pd.Timestamp(val_start), pd.Timestamp(test_start)
+    ax.axvspan(val_start, test_start, color="grey", alpha=0.10, label="validation")
+    ax.axvspan(test_start, end, color="grey", alpha=0.25, label="test")
+
+
+# --- used in model_comparison.ipynb ----------------------------------------------------------------------
+
+def compare(err, model_a, model_b, metric="abs_err", label=None, names=None):
+    """compare_models (src/evaluation/analysis.py), with a label and the winner written with `names`
+    ({model: readable name})."""
+    names = names or {}
+    ci = compare_models(err, model_a, model_b, metric)
+    ci["winner"] = ci["winner"].map(lambda w: names.get(w, w))
+    ci.insert(0, "comparison", label or f"{names.get(model_a, model_a)} vs {names.get(model_b, model_b)}")
+    return ci
+
 
 # --- used in lgbm.ipynb and ridge.ipynb ------------------------------------------------------------------
 
@@ -72,6 +96,30 @@ def compare_one_two_step(weeks):
                 ("fallback", "CHF added"): two - one,
             }
     return pd.DataFrame(rows).T
+
+
+def plot_revenue_totals(totals, title, file_name, colors, directions=("downwards", "upwards")):
+    """Bar chart of the totals (revenue_totals), with the share of the perfect revenue on each bar; saved in
+    figures/. colors: {strategy: color}."""
+    directions = list(directions)
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    x = np.arange(len(directions))
+    width = 0.2
+    for i, strategy in enumerate(totals.columns):
+        bars = ax.bar(x + (i - 1.5) * width, totals.loc[directions, strategy], width, label=strategy,
+                      color=colors[strategy])
+        if strategy != "perfect":
+            for bar, share in zip(bars, totals.loc[directions, strategy] / totals.loc[directions, "perfect"]):
+                ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height(), f"{share:.0%}",
+                        ha="center", va="bottom", fontsize=8)
+    ax.set_xticks(x, directions)
+    ax.set_ylabel("CHF (2 MW per direction)")
+    ax.set_title(f"{title}\n(% = share of the perfect revenue)")
+    ax.yaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(ROOT / "figures" / file_name, dpi=150)
+    plt.show()
 
 
 # --- used in rl_bidding.ipynb ----------------------------------------------------------------------------
