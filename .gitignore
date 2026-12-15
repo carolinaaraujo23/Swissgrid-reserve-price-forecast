@@ -15,6 +15,7 @@ __pycache__/
 
 # Notebooks
 # .ipynb_checkpoints/
+firsttests.ipynb
 
 # Saved models
 *.pkl
@@ -24,3 +25,13 @@ __pycache__/
 .DS_Store
 .vscode/
 .idea/
+
+#Project description
+statement.md
+roadmap.md
+
+# LibreOffice lock files
+.~lock*
+
+# Course statement (project description)
+docs/
