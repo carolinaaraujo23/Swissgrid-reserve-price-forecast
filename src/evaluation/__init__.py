@@ -4,6 +4,9 @@ from src.evaluation.evaluation import (
     Metrics,
     PredictionValidator,
     WalkForwardSplitter,
+    evaluate,
+    save,
+    to_contract,
 )
 
 __all__ = [
@@ -12,4 +15,7 @@ __all__ = [
     "Metrics",
     "PredictionValidator",
     "WalkForwardSplitter",
+    "evaluate",
+    "save",
+    "to_contract",
 ]

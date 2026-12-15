@@ -16,13 +16,13 @@ from joblib import Parallel, delayed
 from lightgbm import LGBMRegressor
 
 from src.data.data import ROOT, build_auctions, prepare_auctions
-from src.evaluation import Metrics, WalkForwardSplitter
+from src.evaluation import Metrics, WalkForwardSplitter, evaluate, save, to_contract
 from src.features.build_features import (
     add_awarded_features, add_lag_features, add_model_features, add_other_direction_features,
     add_weekly_features, build_features,
 )
 from src.features.external import add_day_ahead_features, load_day_ahead
-from src.models.ridge import GROUP_COLS, TEST_START, evaluate, model_feature_columns, save
+from src.models.ridge import GROUP_COLS, TEST_START, model_feature_columns
 
 QUANTILES = (0.1, 0.5, 0.9)
 MODEL_NAME = "lgbm_selected"
@@ -218,24 +218,11 @@ def input_importance(features, test_start, groups, n_estimators=300):
     return pd.concat(rows, ignore_index=True)
 
 
-def to_contract(preds, model_name=MODEL_NAME):
-    """PREDICTION_CONTRACT format (CHF/MW): p50 as the prediction, p10 and p90 when computed."""
-    out = pd.DataFrame({
-        "auction_id": preds["auction_id"],
-        "marginal_price_pred": 10 ** preds["pred_lgbm"],
-        "model": model_name,
-    })
-    if {"p10_lgbm", "p90_lgbm"}.issubset(preds.columns):
-        out["marginal_price_p10"] = 10 ** preds["p10_lgbm"]
-        out["marginal_price_p90"] = 10 ** preds["p90_lgbm"]
-    return out
-
-
 if __name__ == "__main__":
     auctions = prepare_auctions(build_auctions(product="mFRR"), ("daily", "weekly"))
     preds = walk_forward_lgbm_selected(selected_features(auctions), start_test=TEST_START, end_test=None)
-    contract = to_contract(preds, "lgbm_selected")
-    metrics = evaluate(contract, auctions)
+    contract = to_contract(preds, MODEL_NAME, suffix="lgbm")
+    metrics = evaluate(contract, auctions, TEST_START)
     save(contract, metrics, ROOT / "results")
     print(f"lgbm_selected: predictions and metrics saved in {ROOT / 'results'}")
     print(metrics.round(3).to_string(index=False))

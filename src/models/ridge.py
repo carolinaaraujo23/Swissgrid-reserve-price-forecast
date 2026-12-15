@@ -14,7 +14,6 @@ Run the test period (2025 → end of the data), check the predictions and save t
 """
 
 import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -22,7 +21,7 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from src.evaluation import Evaluator, PredictionValidator, WalkForwardSplitter
+from src.evaluation import WalkForwardSplitter, evaluate, save, to_contract
 from src.features.build_features import (
     CALENDAR_ONEHOT_FEATURES, OTHER_DIRECTION_FEATURES,
     add_calendar_onehots, add_lag_features, add_model_features, add_other_direction_features, build_features,
@@ -31,7 +30,6 @@ from src.features.build_features import (
 
 FEATURES = ["lag1", "lag2", "lag3"]
 GROUP_COLS = ["freq", "direction"]
-MODEL_NAME = "ridge_lags3"
 TEST_START = "2025-01-01"
 QUANTILES = (0.1, 0.9)
 
@@ -135,36 +133,6 @@ def walk_forward_ridge_selected(features, start_test=TEST_START, end_test=None, 
     return pd.concat(parts, ignore_index=True)
 
 
-def to_contract(preds, model_name=MODEL_NAME):
-    """PREDICTION_CONTRACT format (CHF/MW): pred_ridge as the prediction, plus p10 / p90 when computed."""
-    out = pd.DataFrame({
-        "auction_id": preds["auction_id"],
-        "marginal_price_pred": 10 ** preds["pred_ridge"],
-        "model": model_name,
-    })
-    if {"p10_ridge", "p90_ridge"}.issubset(preds.columns):
-        # the contract requires p10 <= pred <= p90
-        out["marginal_price_p10"] = 10 ** np.minimum(preds["p10_ridge"], preds["pred_ridge"])
-        out["marginal_price_p90"] = 10 ** np.maximum(preds["p90_ridge"], preds["pred_ridge"])
-    return out
-
-
-def evaluate(contract_preds, auctions, start_test=TEST_START):
-    """Check the prediction file (every test auction predicted, contract rules) and score it per freq × direction."""
-    test_ids = auctions.loc[auctions["gc"] >= pd.Timestamp(start_test, tz="UTC"), "auction_id"]
-    PredictionValidator.validate(contract_preds, expected_ids=test_ids)
-    return Evaluator(actuals=auctions, start_test=start_test).evaluate(contract_preds)
-
-
-def save(contract_preds, metrics, results_dir):
-    """Write predictions_<model>.parquet and metrics_<model>.parquet in results_dir."""
-    results_dir = Path(results_dir)
-    results_dir.mkdir(parents=True, exist_ok=True)
-    model = contract_preds["model"].iloc[0]
-    contract_preds.to_parquet(results_dir / f"predictions_{model}.parquet", index=False)
-    metrics.to_parquet(results_dir / f"metrics_{model}.parquet", index=False)
-
-
 if __name__ == "__main__":
     from src.data.data import ROOT, build_auctions, prepare_auctions
 
@@ -191,8 +159,8 @@ if __name__ == "__main__":
             preds = walk_forward_ridge_selected(features, start_test=TEST_START, end_test=None)
         else:
             preds = walk_forward_ridge(features, start_test=TEST_START, end_test=None, **variants[name])
-        contract = to_contract(preds, name)
-        metrics = evaluate(contract, auctions)
+        contract = to_contract(preds, name, suffix="ridge")
+        metrics = evaluate(contract, auctions, TEST_START)
         save(contract, metrics, RESULTS_DIR)
 
         print(f"\n{name}: predictions_{name}.parquet and metrics_{name}.parquet saved in {RESULTS_DIR}")

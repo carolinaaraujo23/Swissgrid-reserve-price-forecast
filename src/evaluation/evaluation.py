@@ -24,11 +24,17 @@ Usage:
     # Check a prediction file against results/PREDICTION_CONTRACT.md
     PredictionValidator.validate("results/predictions_baseline.parquet",
                                  expected_ids=test_auction_ids)
+
+    # Prediction file of a model: walk-forward output -> contract, check + score, write to results/
+    contract = to_contract(preds, "lgbm_selected", suffix="lgbm")
+    metrics = evaluate(contract, auctions, start_test="2025-01-01")
+    save(contract, metrics, "results")
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable, Iterator
 
 import numpy as np
@@ -241,7 +247,7 @@ class Evaluator:
 
 @dataclass
 class PredictionValidator:
-    """Checks that a prediction file follows results/PREDICTION_CONTRACT.md."""
+    """check that a prediction follows results/PREDICTION_CONTRACT.md"""
 
     required: tuple[str, ...] = ("auction_id", "marginal_price_pred", "model")
     recommended: tuple[str, ...] = ("marginal_price_p10", "marginal_price_p90")
@@ -294,3 +300,39 @@ class PredictionValidator:
         print(f"[OK] {name}: {len(df)} rows, "
               f"{df['model'].nunique()} model(s), "
               f"{df['auction_id'].nunique()} unique auctions")
+
+
+# ---------------------------------------------------------------------------
+# 5. Prediction files of the models (results/predictions_<model>.parquet)
+# ---------------------------------------------------------------------------
+
+def to_contract(preds: pd.DataFrame, model_name: str, suffix: str) -> pd.DataFrame:
+    """Walk-forward output (log10, columns pred_<suffix>, p10_<suffix>, p90_<suffix>) -> PREDICTION_CONTRACT
+    format (CHF/MW). p10 and p90 are added when computed, clipped so that p10 <= pred <= p90."""
+    pred = preds[f"pred_{suffix}"]
+    out = pd.DataFrame({
+        "auction_id": preds["auction_id"],
+        "marginal_price_pred": 10 ** pred,
+        "model": model_name,
+    })
+    if {f"p10_{suffix}", f"p90_{suffix}"}.issubset(preds.columns):
+        out["marginal_price_p10"] = 10 ** np.minimum(preds[f"p10_{suffix}"], pred)
+        out["marginal_price_p90"] = 10 ** np.maximum(preds[f"p90_{suffix}"], pred)
+    return out
+
+
+def evaluate(contract_preds: pd.DataFrame, auctions: pd.DataFrame, start_test: str) -> pd.DataFrame:
+    """Check the prediction file (contract rules, every auction with gc >= start_test predicted) and score it by
+    freq x direction."""
+    test_ids = auctions.loc[auctions["gc"] >= _to_utc(start_test), "auction_id"]
+    PredictionValidator.validate(contract_preds, expected_ids=test_ids)
+    return Evaluator(actuals=auctions, start_test=start_test).evaluate(contract_preds)
+
+
+def save(contract_preds: pd.DataFrame, metrics: pd.DataFrame, results_dir) -> None:
+    """Write predictions_<model>.parquet and metrics_<model>.parquet in results_dir."""
+    results_dir = Path(results_dir)
+    results_dir.mkdir(parents=True, exist_ok=True)
+    model = contract_preds["model"].iloc[0]
+    contract_preds.to_parquet(results_dir / f"predictions_{model}.parquet", index=False)
+    metrics.to_parquet(results_dir / f"metrics_{model}.parquet", index=False)

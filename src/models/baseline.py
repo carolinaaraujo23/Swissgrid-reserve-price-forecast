@@ -26,13 +26,11 @@ from pathlib import Path
 import pandas as pd
 
 from src.data.data import ROOT, build_auctions, save_auctions
-from src.evaluation import Evaluator, PredictionValidator
+from src.evaluation import evaluate, save
 from src.features.lags import LeakageSafeLag
 
 START_TEST = "2025-01-01"
 RESULTS_DIR = ROOT / "results"
-PREDICTIONS_PATH = RESULTS_DIR / "predictions_baseline.parquet"
-METRICS_PATH = RESULTS_DIR / "metrics_baseline.parquet"
 
 
 def select_test_auctions(auctions: pd.DataFrame, start_test: str = START_TEST) -> pd.DataFrame:
@@ -96,23 +94,11 @@ class PreviousKnownAuctionBaseline:
 
     def evaluate(self, auctions: pd.DataFrame, preds: pd.DataFrame) -> pd.DataFrame:
         """Validate the prediction file, then score it by freq x direction (4 rows)."""
-        # validates that it has the rights columns, no NaNs or double, and a prediction for each auction
-        test_ids = select_test_auctions(
-            auctions, self.start_test)["auction_id"]
-        PredictionValidator.validate(preds, expected_ids=test_ids)
-        results = Evaluator(
-            actuals=auctions, start_test=self.start_test).evaluate(preds)
-        return results
+        return evaluate(preds, auctions, self.start_test)
 
-    def save(self, preds: pd.DataFrame, metrics: pd.DataFrame,
-             preds_path: Path = PREDICTIONS_PATH,
-             metrics_path: Path = METRICS_PATH) -> None:
-        """Write the prediction file and the metric table to results/."""
-        preds_path, metrics_path = Path(preds_path), Path(metrics_path)
-        preds_path.parent.mkdir(parents=True, exist_ok=True)
-        metrics_path.parent.mkdir(parents=True, exist_ok=True)
-        preds.to_parquet(preds_path, index=False)
-        metrics.to_parquet(metrics_path, index=False)
+    def save(self, preds: pd.DataFrame, metrics: pd.DataFrame, results_dir: Path = RESULTS_DIR) -> None:
+        """Write predictions_baseline.parquet and metrics_baseline.parquet to results_dir."""
+        save(preds, metrics, results_dir)
 
 
 if __name__ == "__main__":
