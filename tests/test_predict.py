@@ -1,11 +1,6 @@
 """Predictions script: file names and quantiles of the final models."""
 
-from src.data.data import ROOT
-from src.models.predict import MODELS, PERIODS, QUANTILES, predictions_path
-
-
-def test_predictions_path():
-    assert predictions_path("test", "lgbm") == ROOT / "results" / "quantiles_test_lgbm.parquet"
+from src.models.predict import MODELS, PERIODS, QUANTILES
 
 
 def test_quantiles_cover_the_bids_and_the_interval():

@@ -71,7 +71,7 @@ class PreviousKnownAuctionBaseline:
         return self
 
     def predict(self, auctions: pd.DataFrame) -> pd.DataFrame:
-        """Prediction file for `auctions`, following results/PREDICTION_CONTRACT.md.
+        """Prediction file for `auctions`, following results/README.md.
         Returns columns: auction_id, marginal_price_pred (CHF/MW), model.
         """
         # here auction in input is only the test set (anywhere from 2025 onwards)

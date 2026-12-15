@@ -22,7 +22,7 @@ def per_auction_errors(preds_by_model, auctions, start_test="2025-01-01", end_te
     log10_pred (and log10_p10 / log10_p90), err = log10_pred − y, abs_err, pinball_q10/q50/q90 and in_80 (actual
     price inside [p10, p90]; NaN without quantiles), month and week. The group means give the Evaluator scores.
 
-    preds_by_model: {model name: predictions in the contract format (results/PREDICTION_CONTRACT.md)}."""
+    preds_by_model: {model name: predictions in the contract format (results/README.md)}."""
     ev = Evaluator(actuals=auctions, start_test=start_test, end_test=end_test)
     frames = []
     for name, preds in preds_by_model.items():

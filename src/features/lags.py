@@ -1,3 +1,4 @@
+"""Leakage-safe lag: the last price of the same series already published at the gate closure."""
 from dataclasses import dataclass
 
 import pandas as pd
@@ -17,6 +18,7 @@ class LeakageSafeLag:
     target_col: str = "y"
 
     def compute(self, auctions: pd.DataFrame) -> pd.DataFrame:
+        """`auctions` with a column y_lag1 (NaN when no earlier result of the series is known yet)."""
         # left: auctions to enrich, sorted on gc (merge key)
         left = auctions.sort_values(self.time_col).reset_index(drop=True)
 

@@ -17,9 +17,10 @@ from src.models.rl_bidder import EDGES_3
 
 
 def weekly_auctions(auctions):
-    """Weekly auctions (from prepare_auctions) with their year (of the gate closure, as the project's periods)
-    last_price: the last marginal price published before the gate closure (NaN for the first week), and
-    move: how that last price itself had just moved (log), which decides the RL agent's box."""
+    """Weekly auctions (from prepare_auctions), with three added columns:
+    year        year of the gate closure (as the project's periods)
+    last_price  last marginal price published before the gate closure (NaN for the first week)
+    move        how that last price itself had just moved (log); it decides the RL agent's box"""
     weekly = auctions[auctions["freq"] == "weekly"]
     weekly = LeakageSafeLag(target_col="marginal").compute(weekly).rename(columns={"y_lag1": "last_price"})
     weekly = weekly.sort_values(["gc", "direction"]).reset_index(drop=True)
