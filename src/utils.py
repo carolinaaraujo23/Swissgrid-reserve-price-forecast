@@ -195,26 +195,43 @@ def compare_one_two_step(weeks):
     return pd.DataFrame(rows).T
 
 
-def plot_revenue_totals(totals, title, file_name, colors, directions=("downwards", "upwards")):
-    """Bar chart of the totals (revenue_totals), with the share of the perfect revenue on each bar; saved in
-    figures/. colors: {strategy: color}."""
-    directions = list(directions)
-    fig, ax = plt.subplots(figsize=(9, 4.5))
-    x = np.arange(len(directions))
-    width = 0.2
-    for i, strategy in enumerate(totals.columns):
-        bars = ax.bar(x + (i - 1.5) * width, totals.loc[directions, strategy], width, label=strategy,
-                      color=colors[strategy])
-        if strategy != "perfect":
-            for bar, share in zip(bars, totals.loc[directions, strategy] / totals.loc[directions, "perfect"]):
-                ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height(), f"{share:.0%}",
-                        ha="center", va="bottom", fontsize=8)
-    ax.set_xticks(x, directions)
-    ax.set_ylabel("CHF (2 MW per direction)")
-    ax.set_title(f"{title}\n(% = share of the perfect revenue)")
-    ax.yaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
-    ax.legend()
-    fig.tight_layout()
+def one_step_totals(weeks):
+    """Revenue in CHF of the one-step strategy (1 MW in every daily auction and 1 MW in the weekly auction) per
+    freq x direction, one column per way of bidding in `weeks` (output of strategy_weeks), plus the perfect
+    revenue."""
+    first = next(iter(weeks.values()))
+    totals = {"perfect": pd.concat({"daily": first.groupby("direction")["perfect_daily"].sum(),
+                                    "weekly": first.groupby("direction")["perfect_weekly"].sum()})}
+    for name, w in weeks.items():
+        totals[name] = pd.concat({"daily": w.groupby("direction")["daily"].sum(),
+                                  "weekly": w.groupby("direction")["weekly"].sum()})
+    return pd.DataFrame(totals).rename_axis(["freq", "direction"])
+
+
+def with_total(totals):
+    """`totals` (one_step_totals) with a last row: the sum over the freq x direction groups."""
+    return pd.concat([totals, totals.sum().to_frame(("total", "")).T])
+
+
+def plot_revenue_totals(totals, title, file_name, colors):
+    """Bar chart of the totals (one_step_totals), one panel per freq x direction, with the share of the perfect
+    revenue on each bar; saved in figures/. colors: {strategy: color}."""
+    groups = [("daily", "downwards"), ("daily", "upwards"), ("weekly", "downwards"), ("weekly", "upwards")]
+    fig, axes = plt.subplots(1, 4, figsize=(15, 4.5))
+    for ax, group in zip(axes, groups):
+        row = totals.loc[group]
+        for i, (strategy, value) in enumerate(row.items()):
+            ax.bar(i, value, color=colors[strategy], label=strategy)
+            if strategy != "perfect":
+                ax.text(i, value, f"{value / row['perfect']:.0%}", ha="center", va="bottom", fontsize=8)
+        ax.set_xticks([])
+        ax.set_title(" ".join(group))
+        ax.yaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
+    axes[0].set_ylabel("CHF (1 MW per auction)")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=len(labels))
+    fig.suptitle(f"{title}\n(% = share of the perfect revenue)")
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
     fig.savefig(ROOT / "figures" / file_name, dpi=150)
     plt.show()
 
