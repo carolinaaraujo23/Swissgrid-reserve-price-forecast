@@ -1,16 +1,35 @@
+"""Inputs built from past auctions, without leakage.
+
+Every input of an auction only uses auctions whose result was published before its gate closure (`avail <= gc`,
+avail = gate closure + 2 h): the tables are joined with pd.merge_asof(direction="backward") on the publication
+time. Auctions closing in the same sitting therefore never see each other. See tests/test_features.py and
+tests/test_leakage.py.
+
+Order of use: build_features (lags, rolling statistics, ratio lags), then the add_* functions, e.g.
+    features = add_model_features(build_features(auctions, ratio_lags=1))
+    features = add_lag_features(features)
+    features = add_other_direction_features(features, auctions)
+    features = add_weekly_features(features, auctions)
+    features = add_awarded_features(features, auctions)
+External inputs (day-ahead prices, reservoir levels) are in src/features/external.py.
+
+Prices are log10 prices (`y`). A series is one product repeated over time: 'freq|direction|block'
+(block 'week' for the weekly auctions).
+"""
 import re
 
 import numpy as np
 import pandas as pd
 
-LAG_FEATURES = ["mom1", "mom2", "lag_mean", "lag_std"]
-RATIO_FEATURES = ["ratio_lag1"]
-OTHER_DIRECTION_FEATURES = ["other_lag1", "other_gap"]
-ROLLING_FEATURES = ["roll_mean7", "roll_std7", "roll_mean30", "roll_std30"]
-WEEKLY_FEATURES = ["weekly_lag1", "weekly_gap"]
-GAP_FEATURES = ["gap_mean7", "gap_mean30", "gap_roll_mean7_30"]
-CALENDAR_FEATURES2 = ["day_of_week", "month"]
-AWARDED_FEATURES = ["awarded_last", "weekly_awarded_last"]
+# groups of inputs tested in the selection notebooks (ridge.ipynb, lgbm.ipynb)
+LAG_FEATURES = ["mom1", "mom2", "lag_mean", "lag_std"]                         # add_lag_features
+RATIO_FEATURES = ["ratio_lag1"]                                                # build_features(ratio_lags=1)
+OTHER_DIRECTION_FEATURES = ["other_lag1", "other_gap"]                         # add_other_direction_features
+ROLLING_FEATURES = ["roll_mean7", "roll_std7", "roll_mean30", "roll_std30"]   # build_features
+WEEKLY_FEATURES = ["weekly_lag1", "weekly_gap"]                                # add_weekly_features
+GAP_FEATURES = ["gap_mean7", "gap_mean30", "gap_roll_mean7_30"]               # add_lag_features
+CALENDAR_FEATURES2 = ["day_of_week", "month"]                                  # LightGBM: as numbers
+AWARDED_FEATURES = ["awarded_last", "weekly_awarded_last"]                     # add_awarded_features
 CALENDAR_ONEHOT_FEATURES = [f"dow_{d}" for d in range(7)] + [f"month_{m}" for m in range(1, 13)]
 OTHER_DIRECTION = {"upwards": "downwards", "downwards": "upwards"}
 
@@ -201,6 +220,7 @@ def add_awarded_features(features, auctions):
 
 
 if __name__ == "__main__":
+    # quick check on the real data: which past auction each lag comes from, and that it was published in time
     from src.data.data import build_auctions, prepare_auctions
 
     auctions = prepare_auctions(build_auctions(product="mFRR"), ("daily", "weekly"))

@@ -1,11 +1,11 @@
 """LightGBM quantile models of the mFRR marginal price (daily and weekly auctions).
 
-Monthly walk-forward: before each test month, for each freq × direction, one LightGBM per quantile is trained with the
+Monthly walk-forward: before each test month, for each freq x direction, one LightGBM per quantile is trained with the
 pinball loss on every auction already published; the predictions of an auction are sorted so that they never cross.
 The final model, lgbm_selected, is chosen separately for the daily and the weekly auctions in notebooks/lgbm.ipynb
 (inputs), lgbm_external.ipynb (day-ahead prices) and lgbm_tuning.ipynb (hyperparameters, weighting).
 
-Run the test period (2025 → end of the data), check the predictions and save them in results/:
+Run the test period (2025 -> end of the data), check the predictions and save them in results/:
     uv run python -m src.models.lgbm
 """
 from functools import partial
