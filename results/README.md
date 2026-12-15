@@ -7,7 +7,6 @@ Predictions of the models. The parquet files are **not in git** (`*.parquet` is 
 | File | What | How to get it |
 |---|---|---|
 | `quantiles_<period>_<model>.parquet` | predictions of the final models, `period` = `valid` (2022–2024) or `test` (2025 → end of the data), `model` = `lgbm` or `ridge` | `uv run python -m src.models.predict` (several minutes) |
-| `export.ipynb` | small utility that exports tables to CSV / Excel | not part of the pipeline |
 
 Each `quantiles_*` file has one row per auction (daily and weekly, upwards and downwards), with `y` (the actual
 log10 marginal price), the predicted quantiles `p5_<model>` … `p50_<model>` and `p90_<model>`, `pred_<model>` and
