@@ -142,6 +142,11 @@ relevant (constant in that frequency) or not tested. Inputs constant in a freque
 - The bid quantile is chosen on the validation period, separately for the daily and the weekly auctions, by
   maximising the revenue of each kind of auction: p15 in daily and p5 in weekly for LightGBM. The revenue of the
   bidder is then computed with the two-step strategy.
+- Carina Power's factor rule bids the last known price × f, with f chosen every month as the factor that would have
+  earned the most over the past months (`src/models/factor.py`). `carina_comparison.ipynb` compares it with our
+  quantile bids; `factor.ipynb` applies the same rule to the Ridge and LightGBM predictions instead of the last
+  known price. On test, the LightGBM quantile earns the most (60.8% of the perfect revenue, against 57.7% for
+  Carina Power's rule), and the factor rule on our predictions does not beat the rule on the last known price.
 
 **Reinforcement learning (weekly auctions only, `rl_bidding.ipynb`).** Our 1 MW bid does not move the price, so
 this week's bid does not change next week's situation: the problem is a contextual bandit. The agent bids a factor

@@ -11,8 +11,8 @@ from src.data.data import ROOT
 from src.evaluation import to_contract
 from src.evaluation.analysis import compare_models
 from src.models.bidders import share
-from src.models.bidding import revenue_share
-from src.models.factor import factor_bids
+from src.models.bidding import paid, quantile_column, revenue_share
+from src.models.factor import best_factor, factor_bids
 from src.models.lgbm import lgbm_quantile_model
 from src.models.rl_bidder import EDGES_3, rl_bid
 
@@ -313,6 +313,107 @@ def plot_revenue_totals(totals, title, file_name, colors):
     fig.tight_layout(rect=(0, 0.08, 1, 1))
     fig.savefig(ROOT / "figures" / file_name, dpi=150)
     plt.show()
+
+
+# --- used in factor.ipynb --------------------------------------------------------------------------------
+
+def add_factor_column(preds, base, window, start):
+    """log10 bid of the factor rule (src/models/factor.py) applied to the column `base` (a log10 predicted price)
+    instead of the last known price; factors chosen from `start` on the past `window` months."""
+    bids = factor_bids(preds.assign(lag1=preds[base]), start, window_months=window)
+    return preds["auction_id"].map(bids.set_index("auction_id")["bid"]).pipe(np.log10)
+
+
+def shares(p, columns):
+    """Share of the perfect revenue per freq x direction (columns), one row per way of bidding, plus their mean.
+    columns: {row name: log10 bid column of p}."""
+    groups = p.groupby(["freq", "direction"])
+    table = pd.DataFrame({name: groups.apply(lambda g, col=col: revenue_share(g, col)) for name, col in columns.items()}).T
+    table[("mean", "")] = table.mean(axis=1)
+    return table
+
+
+def periods(preds, val_start, test_start):
+    """Validation and test parts of the predictions."""
+    return {"validation 2022-02 → 2024": preds[(preds["gc"] >= val_start) & (preds["gc"] < test_start)],
+            "test 2025 →": preds[preds["gc"] >= test_start]}
+
+
+def totals_chf(p, columns):
+    """Total revenue in CHF per freq x direction (1 MW in every auction), plus the perfect revenue.
+    columns: {name: log10 bid column of p}."""
+    p = p[p["y"].notna()]
+    price = 10 ** p["y"]
+    out = {"perfect": price.groupby([p["freq"], p["direction"]]).sum()}
+    for name, col in columns.items():
+        out[name] = pd.Series(paid(10 ** p[col], price), index=p.index).groupby([p["freq"], p["direction"]]).sum()
+    return pd.DataFrame(out)
+
+
+def plot_totals(totals, title, colors):
+    """Bar chart of the totals (totals_chf), one panel per freq x direction, factor rules hatched, with the share
+    of the perfect revenue on each bar. colors: {first word of the name: color}, e.g. {"Ridge": "#f47230"}."""
+    groups = [("daily", "downwards"), ("daily", "upwards"), ("weekly", "downwards"), ("weekly", "upwards")]
+    fig, axes = plt.subplots(1, 4, figsize=(15, 4.5))
+    for ax, group in zip(axes, groups):
+        row = totals.loc[group]
+        for i, (name, value) in enumerate(row.items()):
+            ax.bar(i, value, color=colors[name.split()[0]], hatch="//" if "× f" in name else None,
+                   edgecolor="white", label=name)
+            if name != "perfect":
+                ax.text(i, value, f"{value / row['perfect']:.0%}", ha="center", va="bottom", fontsize=8)
+        ax.set_xticks([])
+        ax.set_title(" ".join(group))
+        ax.yaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
+    axes[0].set_ylabel("CHF (1 MW per auction)")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=len(labels), fontsize=9)
+    fig.suptitle(f"{title}\n(% = share of the perfect revenue)")
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    return fig
+
+
+# --- used in carina_comparison.ipynb ---------------------------------------------------------------------
+
+def one_step_share(weeks):
+    """Share of the perfect revenue of the one-step strategy per direction (a rejected weekly bid earns nothing),
+    and the share of weeks won in the weekly auction. weeks: output of factor_weeks."""
+    g = weeks.groupby("direction")
+    return pd.DataFrame({"share of the perfect revenue (one-step)":
+                             (g["daily"].sum() + g["weekly"].sum()) / (g["perfect_daily"].sum() + g["perfect_weekly"].sum()),
+                         "weeks won in the weekly auction": g["weekly_won"].mean()})
+
+
+def with_factor_bids(preds, features, start, end, window):
+    """Predictions + the factor rule's bid, last known price and price (CHF/MW), on the auctions with a price.
+    features: output of build_features; window: months used to choose the factor."""
+    bids = factor_bids(features, start, end, window_months=window)
+    df = preds.merge(bids[["auction_id", "last_price", "price", "factor", "bid"]], on="auction_id")
+    return df[df["price"].notna() & df["last_price"].notna()]
+
+
+def lgbm_bid(g, q):
+    """LightGBM bid at quantile q (CHF/MW)."""
+    return 10 ** g[quantile_column(q, "lgbm")]
+
+
+def factor_table(df, best_q):
+    """Per freq x direction: the factor rule's factor and rejections against LightGBM's bid at its quantile
+    (best_q: {freq: quantile}) and the factor it implies (bid / last known price)."""
+    rows = {}
+    for (freq, direction), g in df.groupby(["freq", "direction"]):
+        q = best_q[freq]
+        implied = lgbm_bid(g, q) / g["last_price"]
+        rows[(freq, direction)] = {
+            "auctions": len(g),
+            "factor rule f": f'{g["factor"].median():.2f} ({g["factor"].min():.2f}–{g["factor"].max():.2f})',
+            "best fixed f": best_factor(g["last_price"], g["price"]),
+            "factor rule rejected": (g["bid"] > g["price"]).mean(),
+            "LightGBM bid": f"p{round(100 * q)}",
+            "LightGBM implied f": f"{implied.median():.2f} ({implied.quantile(0.25):.2f}–{implied.quantile(0.75):.2f})",
+            "LightGBM rejected": (lgbm_bid(g, q) > g["price"]).mean(),
+        }
+    return pd.DataFrame(rows).T
 
 
 # --- used in rl_bidding.ipynb ----------------------------------------------------------------------------

@@ -55,7 +55,8 @@ In this order:
 | 4. notebooks, in the order of [notebooks/README.md](notebooks/README.md) | `uv run jupyter lab` | see below | figures in `figures/` |
 
 - The notebooks that compare, bid or use reinforcement learning (`model_comparison`, `quantile_bidding`,
-  `carina_comparison`, `lgbm_demand_whatif`, `rl_bidding`) read the predictions of step 1 and run in minutes.
+  `carina_comparison`, `factor`, `lgbm_demand_whatif`, `rl_bidding`) read the predictions of step 1 and run in
+  minutes.
 - The selection notebooks (`ridge`, `lgbm`, `lgbm_external`, `lgbm_tuning`) rerun their walk-forwards and take
   longer.
 - LightGBM samples auctions and inputs at random, so its numbers can move slightly from one run to the next
