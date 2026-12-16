@@ -55,8 +55,6 @@ debugpy==1.8.22
     # via ipykernel
 defusedxml==0.7.1
     # via nbconvert
-et-xmlfile==2.0.0
-    # via openpyxl
 executing==2.3.0
     # via stack-data
 fastjsonschema==2.22.3
@@ -215,7 +213,6 @@ numpy==2.5.5
     #   scikit-learn
     #   scipy
     #   swissgrid-reserve-price-forecast
-openpyxl==3.1.5
 packaging==26.3
     # via
     #   ipykernel

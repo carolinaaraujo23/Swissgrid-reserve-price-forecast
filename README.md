@@ -59,8 +59,9 @@ In this order:
   minutes.
 - The selection notebooks (`ridge`, `lgbm`, `lgbm_external`, `lgbm_tuning`) rerun their walk-forwards and take
   longer.
-- LightGBM samples auctions and inputs at random, so its numbers can move slightly from one run to the next
-  (below about 0.5% of the loss); the reinforcement-learning results use fixed random seeds.
+- LightGBM samples auctions and inputs at random, with its default (fixed) seeds: on the same machine, every run
+  gives exactly the same numbers. On another machine or with other library versions they can move slightly (below
+  about 0.5% of the loss). The reinforcement-learning results use fixed random seeds.
 
 ## 4. Rules every result follows
 
