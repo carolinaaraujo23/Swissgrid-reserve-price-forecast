@@ -21,7 +21,7 @@ Usage:
     evaluator = Evaluator(actuals=auctions)
     report = evaluator.evaluate(preds)
 
-    # Check a prediction file against results/PREDICTION_CONTRACT.md
+    # Check a prediction file against results/README.md
     PredictionValidator.validate("results/predictions_baseline.parquet",
                                  expected_ids=test_auction_ids)
 
@@ -53,10 +53,12 @@ class Metrics:
 
     @staticmethod
     def mae(y_true, y_pred) -> float:
+        """Mean absolute error."""
         return float(mean_absolute_error(y_true, y_pred))
 
     @staticmethod
     def rmse(y_true, y_pred) -> float:
+        """Root mean squared error."""
         return float(root_mean_squared_error(y_true, y_pred))
 
     @staticmethod
@@ -117,7 +119,7 @@ class WalkForwardSplitter:
 
 @dataclass
 class EvaluationRow:
-    """One row of the evaluation report, per (model, freq, direction) (results/PREDICTION_CONTRACT.md)."""
+    """One row of the evaluation report, per (model, freq, direction) (results/README.md)."""
     # mandatory
     model: str
     freq: str
@@ -231,11 +233,11 @@ class Evaluator:
             reports.append(self.evaluate(p))
         return pd.concat(reports, ignore_index=True)
 
-# 4. Prediction validator (results/PREDICTION_CONTRACT.md)
+# 4. Prediction validator (results/README.md)
 
 @dataclass
 class PredictionValidator:
-    """check that a prediction follows results/PREDICTION_CONTRACT.md"""
+    """check that a prediction follows results/README.md"""
 
     required: tuple[str, ...] = ("auction_id", "marginal_price_pred", "model")
     recommended: tuple[str, ...] = ("marginal_price_p10", "marginal_price_p90")
@@ -295,7 +297,7 @@ class PredictionValidator:
 # ---------------------------------------------------------------------------
 
 def to_contract(preds: pd.DataFrame, model_name: str, suffix: str) -> pd.DataFrame:
-    """Walk-forward output (log10, columns pred_<suffix>, p10_<suffix>, p90_<suffix>) -> PREDICTION_CONTRACT
+    """Walk-forward output (log10, columns pred_<suffix>, p10_<suffix>, p90_<suffix>) -> the prediction contract (results/README.md)
     format (CHF/MW). p10 and p90 are added when computed, clipped so that p10 <= pred <= p90."""
     pred = preds[f"pred_{suffix}"]
     out = pd.DataFrame({

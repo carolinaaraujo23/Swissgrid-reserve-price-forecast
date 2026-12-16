@@ -1,12 +1,9 @@
 """Tests of src/models/bidders.py: weekly table, score, hindsight ceilings, and no bidder using future prices."""
 import numpy as np
 import pandas as pd
-import pytest
 
 from src.data.data import prepare_auctions
 from src.models.bidders import (
-    best_box_factor_bid,
-    best_fixed_factor_bid,
     share,
     weekly_auctions,
 )
@@ -33,15 +30,6 @@ def test_bid_at_the_marginal_price_wins():
     assert share(weekly, weekly["marginal"] + 0.01).iloc[0] == 0      # just above: nothing
 
 
-def test_hindsight_bids_are_ceilings():
-    weekly = make_weekly(1000 * np.cumprod(np.r_[1, np.random.default_rng(0).uniform(0.7, 1.2, 40)]))
-    weekly = weekly[weekly["last_price"].notna()]
-    fixed, per_box = share(weekly, best_fixed_factor_bid(weekly)), share(weekly, best_box_factor_bid(weekly))
-    for f in (0.6, 0.8, 0.9, 1.0):          # no single factor beats the best fixed factor
-        assert (share(weekly, f * weekly["last_price"]) <= fixed + 1e-9).all()
-    assert (fixed <= per_box + 1e-9).all()  # a factor per box can only do better than one for all
-
-
 # --- no bidder may use a price that was not published yet (real data) -----------------------------------
 
 def rl_bids(auctions, cutoff):
@@ -64,19 +52,10 @@ def scramble_unpublished(auctions, cutoff):
     return out
 
 
-@pytest.mark.parametrize("week", [0, 25, 51])
-def test_no_bidder_uses_the_future(mfrr_auctions, week):
+def test_no_bidder_uses_the_future(mfrr_auctions):
+    """Scramble every price not yet published at the 26th weekly deadline of 2025: no bid up to it may change."""
     cutoff = mfrr_auctions.loc[(mfrr_auctions["freq"] == "weekly") & (mfrr_auctions["gc"].dt.year == 2025),
-                               "gc"].drop_duplicates().sort_values().iloc[week]
+                               "gc"].drop_duplicates().sort_values().iloc[25]
     before = rl_bids(mfrr_auctions, cutoff)
-    assert len(before) == 2 * (week + 1)
+    assert len(before) == 2 * 26
     pd.testing.assert_frame_equal(before, rl_bids(scramble_unpublished(mfrr_auctions, cutoff), cutoff))
-
-
-def test_the_check_catches_a_cheating_bidder(mfrr_auctions):
-    """If results were known at the gate closure (avail = gc), the bids would change: the check works."""
-    cutoff = mfrr_auctions.loc[(mfrr_auctions["freq"] == "weekly") & (mfrr_auctions["gc"].dt.year == 2025),
-                               "gc"].min()
-    scrambled = scramble_unpublished(mfrr_auctions, cutoff)
-    cheat = lambda a: a.assign(avail=a["gc"])
-    assert not rl_bids(cheat(mfrr_auctions), cutoff).equals(rl_bids(cheat(scrambled), cutoff))

@@ -1,3 +1,4 @@
+"""Evaluation of the forecasts: metrics, walk-forward splits and the prediction contract (evaluation.py)."""
 from src.evaluation.evaluation import (
     EvaluationRow,
     Evaluator,

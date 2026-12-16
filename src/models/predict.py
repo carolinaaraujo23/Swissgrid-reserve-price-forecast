@@ -35,6 +35,7 @@ def load_predictions(period, model):
 
 
 def main():
+    """Run both final models on the validation and test periods and save their predictions in results/."""
     auctions = prepare_auctions(build_auctions(product="mFRR"), ("daily", "weekly"))
     for model, (make_features, walk_forward) in MODELS.items():
         features = make_features(auctions)

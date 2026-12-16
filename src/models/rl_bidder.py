@@ -28,13 +28,12 @@ EDGES_5 = (-0.10, -0.05, 0.05, 0.10)                    # also splits a 5-10 % m
 def rl_bid(weekly, last_learn_year, feedback="outcome", edges=EDGES_3, epsilon=0.2, passes=50, seed=0,
            factors=FACTORS, situation=None):
     """Bids for every week after last_learn_year (Series, index = rows of weekly).
-    weekly: from bidders.weekly_auctions (needs year, gc, avail, direction, marginal, last_price).
+    weekly: from bidders.weekly_auctions (needs year, gc, avail, direction, marginal, last_price, move).
     situation: optional name of a column of weekly with each week's box (0, 1, 2, ...), e.g. from LightGBM's
     forecast; weeks without one are skipped. By default the box is the last move, cut by `edges`."""
     factors = np.asarray(factors)
     table = weekly.sort_values("gc")
-    table = table.assign(move=np.log(table["last_price"] / table.groupby("direction")["last_price"].shift(1)),
-                         ratio=table["marginal"] / table["last_price"])
+    table = table.assign(ratio=table["marginal"] / table["last_price"])
     table["box"] = np.digitize(table["move"], edges) if situation is None else table[situation]
     table = table[table["move"].notna() & table["box"].notna()]
     n_boxes = len(edges) + 1 if situation is None else int(table["box"].max()) + 1

@@ -190,6 +190,7 @@ def add_other_direction_features(features, auctions):
     08–12, the last daily downwards 08–12); other_gap = other_lag1 − lag1. The opposite auction closing in the
     same sitting is not known yet, so it is not used."""
     def target_key(df):
+        """Series of the opposite direction, same frequency and block (e.g. daily|downwards|08_12)."""
         freq, direction, block = _series_parts(df)
         return freq + "|" + direction.map(OTHER_DIRECTION) + "|" + block
 
