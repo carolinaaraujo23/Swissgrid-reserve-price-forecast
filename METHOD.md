@@ -50,7 +50,8 @@ Procedure, the same for both models and done separately for each frequency:
 6. Bid quantile: chosen on the revenue (see Bidding).
 
 Noise: LightGBM samples auctions and inputs at random (`subsample`, `colsample_bytree`), so differences below about
-0.5% of the loss are within its run-to-run noise. Several kept changes are that small (the day-ahead inputs,
+0.5% of the loss are within its noise between machines and library versions (on the same machine every run gives
+the same result). Several kept changes are that small (the day-ahead inputs,
 `subsample = 0.6`, the 24-month weighting): they are kept to apply the same rule to every choice, and their effect
 on the forecasts is negligible.
 
