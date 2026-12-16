@@ -34,7 +34,6 @@ Forecasting the marginal price:
 | `lgbm.py` | LightGBM quantile models, final inputs and parameters | `walk_forward_lgbm_selected` |
 | `parallel.py` | walk-forward on several cores, one job per month | `walk_forward_parallel` |
 | `predict.py` | runs both final models and saves their predictions in `results/` | `load_predictions` (`uv run python -m src.models.predict`) |
-| `tuning.py` | helpers of the LightGBM tuning and selection tables | `make_factory`, `pinball_table` |
 | `calibration.py` | share of prices below each predicted quantile | `observed_frequency` |
 
 Bidding with the forecasts:
@@ -55,4 +54,5 @@ Bidding with the forecasts:
 
 ## utils.py
 
-Small helpers of the notebooks (tables, plots, RL loops), grouped by the notebook that uses them.
+Small helpers of the notebooks (selection and tuning tables, the tuning settings, plots, RL loops), grouped by
+the notebook that uses them.
