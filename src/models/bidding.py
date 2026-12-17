@@ -1,4 +1,4 @@
-"""Revenue of a bidder who bids a forecast quantile (notebooks/quantile_bidding.ipynb, carina_comparison.ipynb).
+"""Revenue of a bidder who bids a forecast quantile (notebooks/quantile_bidding.ipynb, factor.ipynb).
 
 Auction rule (pay-as-bid): a bid b (CHF/MW) is accepted if b <= marginal price P, and is then paid b; otherwise it
 earns nothing. Auctions without purchase pay nothing. Our bid is assumed not to change the marginal price (we are

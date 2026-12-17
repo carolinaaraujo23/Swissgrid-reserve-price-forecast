@@ -4,6 +4,7 @@ data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 *.parquet
+!results/*.parquet
 *.xlsx
 
 # Python Environment

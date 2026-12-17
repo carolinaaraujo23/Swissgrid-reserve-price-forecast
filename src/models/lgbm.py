@@ -219,8 +219,14 @@ def input_importance(features, test_start, groups, n_estimators=300):
 
 
 if __name__ == "__main__":
+    # same run as src/models/predict.py (same quantiles, so the same number of trees each month): the deliverable
+    # file has exactly the p10, p50 and p90 that the notebooks and the report evaluate
+    from src.models.parallel import walk_forward_parallel
+    from src.models.predict import QUANTILES as SAVED_QUANTILES
+
     auctions = prepare_auctions(build_auctions(product="mFRR"), ("daily", "weekly"))
-    preds = walk_forward_lgbm_selected(selected_features(auctions), start_test=TEST_START, end_test=None)
+    preds = walk_forward_parallel(walk_forward_lgbm_selected, selected_features(auctions), start_test=TEST_START,
+                                  end_test=None, quantiles=SAVED_QUANTILES)
     contract = to_contract(preds, MODEL_NAME, suffix="lgbm")
     metrics = evaluate(contract, auctions, TEST_START)
     save(contract, metrics, ROOT / "results")
