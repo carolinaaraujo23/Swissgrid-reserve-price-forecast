@@ -10,7 +10,7 @@ are used to choose f.
 import numpy as np
 import pandas as pd
 
-from src.models.bidding import paid, two_step
+from src.models.bidding import paid
 
 FACTORS = np.round(np.arange(0.50, 1.21, 0.01), 2)      # candidate factors: 0.50, 0.51, ..., 1.20
 
@@ -52,19 +52,3 @@ def factor_bids(features, start, end=None, window_months=3):
 
     out = pd.concat(results, ignore_index=True).drop(columns=["avail", "month"])
     return out.sort_values("gc", ignore_index=True)
-
-
-def add_factor_bid(preds, features, start, end=None, window_months=12):
-    """`preds` with a column factor_bid: log10 of the factor rule's bid for each auction (NaN when there is no
-    last known price), so that the factor rule can be used like a model column, e.g. in bidding.two_step."""
-    bids = factor_bids(features, start, end, window_months)
-    out = preds.merge(bids[["auction_id", "bid"]], on="auction_id", how="left")
-    out["factor_bid"] = np.log10(out["bid"])
-    return out.drop(columns="bid")
-
-
-def factor_weeks(preds, features, auctions, start, end=None, window_months=12):
-    """Weeks of the two-step strategy (bidding.two_step) when the factor rule bids in both the weekly and the
-    daily auctions; `preds` gives the auctions and the actual prices (walk-forward output)."""
-    p = add_factor_bid(preds, features, start, end, window_months)
-    return two_step(p, auctions, "factor_bid", "factor_bid")

@@ -1,6 +1,7 @@
 # results
 
-Predictions of the models. The parquet files are **not in git** (`*.parquet` is ignored): they are created locally.
+Predictions of the models and bids. The parquet files of the final run are **in git**, so that the notebooks
+that read them can run without retraining; the commands below recreate them.
 
 ## Contents
 

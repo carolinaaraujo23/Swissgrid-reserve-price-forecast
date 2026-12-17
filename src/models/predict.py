@@ -6,7 +6,7 @@ period (2022-2024) and on the test period (2025 -> end of the data). They predic
 the candidate bids p5 ... p50 and p90 (for the coverage of the p10-p90 interval).
 
 The predictions are saved in results/quantiles_<period>_<model>.parquet and read by
-notebooks/forecast_evaluation.ipynb, notebooks/quantile_bidding.ipynb and notebooks/carina_comparison.ipynb.
+notebooks/forecast_evaluation.ipynb, notebooks/quantile_bidding.ipynb, notebooks/factor.ipynb and the other notebooks.
 
     uv run python -m src.models.predict      # several minutes: LightGBM, every month on its own core
 """

@@ -11,8 +11,8 @@ from src.data.data import ROOT
 from src.evaluation import to_contract
 from src.evaluation.analysis import compare_models
 from src.models.bidders import share
-from src.models.bidding import paid, quantile_column, revenue_share
-from src.models.factor import best_factor, factor_bids
+from src.models.bidding import paid, revenue_share
+from src.models.factor import factor_bids
 from src.models.lgbm import lgbm_quantile_model
 from src.models.rl_bidder import EDGES_3, rl_bid
 
@@ -374,49 +374,6 @@ def plot_totals(totals, title, colors):
     fig.suptitle(f"{title}\n(% = share of the perfect revenue)")
     fig.tight_layout(rect=(0, 0.08, 1, 1))
     return fig
-
-
-# --- used in carina_comparison.ipynb ---------------------------------------------------------------------
-
-def one_step_share(weeks):
-    """Share of the perfect revenue of the one-step strategy per direction (a rejected weekly bid earns nothing),
-    and the share of weeks won in the weekly auction. weeks: output of factor_weeks."""
-    g = weeks.groupby("direction")
-    return pd.DataFrame({"share of the perfect revenue (one-step)":
-                             (g["daily"].sum() + g["weekly"].sum()) / (g["perfect_daily"].sum() + g["perfect_weekly"].sum()),
-                         "weeks won in the weekly auction": g["weekly_won"].mean()})
-
-
-def with_factor_bids(preds, features, start, end, window):
-    """Predictions + the factor rule's bid, last known price and price (CHF/MW), on the auctions with a price.
-    features: output of build_features; window: months used to choose the factor."""
-    bids = factor_bids(features, start, end, window_months=window)
-    df = preds.merge(bids[["auction_id", "last_price", "price", "factor", "bid"]], on="auction_id")
-    return df[df["price"].notna() & df["last_price"].notna()]
-
-
-def lgbm_bid(g, q):
-    """LightGBM bid at quantile q (CHF/MW)."""
-    return 10 ** g[quantile_column(q, "lgbm")]
-
-
-def factor_table(df, best_q):
-    """Per freq x direction: the factor rule's factor and rejections against LightGBM's bid at its quantile
-    (best_q: {freq: quantile}) and the factor it implies (bid / last known price)."""
-    rows = {}
-    for (freq, direction), g in df.groupby(["freq", "direction"]):
-        q = best_q[freq]
-        implied = lgbm_bid(g, q) / g["last_price"]
-        rows[(freq, direction)] = {
-            "auctions": len(g),
-            "factor rule f": f'{g["factor"].median():.2f} ({g["factor"].min():.2f}–{g["factor"].max():.2f})',
-            "best fixed f": best_factor(g["last_price"], g["price"]),
-            "factor rule rejected": (g["bid"] > g["price"]).mean(),
-            "LightGBM bid": f"p{round(100 * q)}",
-            "LightGBM implied f": f"{implied.median():.2f} ({implied.quantile(0.25):.2f}–{implied.quantile(0.75):.2f})",
-            "LightGBM rejected": (lgbm_bid(g, q) > g["price"]).mean(),
-        }
-    return pd.DataFrame(rows).T
 
 
 # --- used in rl_bidding.ipynb ----------------------------------------------------------------------------

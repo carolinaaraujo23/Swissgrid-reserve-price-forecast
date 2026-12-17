@@ -33,8 +33,9 @@ Run every command from the repository root.
 
 The data is **not** stored in git.
 
-1. **Auction offers** (Carina Power): download the parquet files with the link in the project description and
-   unpack them so that the layout is `data/raw/offers/auction_type=mFRR/year=2019/data.parquet`, …
+1. **Auction offers** (Carina Power): at the request of Carina Power, these data are not public; they are sent
+   privately to the graders. Unpack them so that the layout is
+   `data/raw/offers/auction_type=mFRR/year=2019/data.parquet`, …
 2. **External data** (public):
 
 ```bash
@@ -46,7 +47,7 @@ What is created locally in `data/` (nothing of it is in git, only the scripts):
 
 | path | what | how to get it |
 |---|---|---|
-| `raw/offers/` | Swissgrid reserve offers from Carina Power (`auction_type=…/year=…/data.parquet`) | download with the link of the project description, then unpack here |
+| `raw/offers/` | Swissgrid reserve offers from Carina Power (`auction_type=…/year=…/data.parquet`) sent privately (not public, at the request of Carina Power), then unpacked here |
 | `raw/external/day_ahead_ch.parquet` | Swiss day-ahead prices (Energy-Charts, hourly) | `uv run python -m data.download_day_ahead` |
 | `raw/external/reservoirs_ch.csv` | Swiss reservoir levels (BFE, weekly) | `uv run python -m data.download_reservoirs` |
 | `processed/` | tables built from the raw data, e.g. `auctions_mFRR.parquet` | `uv run python -m src.data.data` |
@@ -96,7 +97,7 @@ The tests check these rules (for example: perturbing future results must not cha
 | `src/` | all the code: data, features, models (forecast and bidding), evaluation; the notebooks only import from here |
 | `notebooks/` | analysis notebooks, in the reading order below |
 | `tests/` | unit tests (`uv run pytest`); tests that need the raw data are skipped without it |
-| [`results/`](results/README.md) | predictions and bids (git-ignored) and the prediction contract |
+| [`results/`](results/README.md) | predictions and bids of the final models (in git) and the prediction contract |
 | `figures/` | figures of the report, saved by the notebooks (rerun a notebook to recreate its figures) |
 
 ### Notebooks
@@ -113,9 +114,8 @@ Start Jupyter from the repository root (`uv run jupyter lab`). Suggested reading
 | 6 | `forecast_evaluation.ipynb` | choice of the final model (validation), then the test period: how good, significant, which inputs it uses |
 | 7 | `quantile_bidding.ipynb` | which forecast quantile to bid to earn the most |
 | 8 | `factor.ipynb` | our quantile bids against factor rules (a share of the last known or predicted price) |
-| 9 | `carina_comparison.ipynb` | first version of the factor comparison, replaced by `factor.ipynb` |
-| 10 | `lgbm_demand_whatif.ipynb` | how much better if the demanded volume were known in advance |
-| 11 | `rl_bidding.ipynb` | can a reinforcement-learning bidder beat simple rules on the weekly auctions? |
+| 9 | `lgbm_demand_whatif.ipynb` | how much better if the demanded volume were known in advance |
+| 10 | `rl_bidding.ipynb` | can a reinforcement-learning bidder beat simple rules on the weekly auctions? |
 
 ### Code (`src/`)
 
