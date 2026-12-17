@@ -1,6 +1,6 @@
 
 from src.models.lgbm import PARAMS
-from src.models.tuning import make_factory
+from src.utils import make_factory
 
 
 def test_factory_overrides_one_parameter_and_keeps_the_rest():

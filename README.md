@@ -51,7 +51,6 @@ What is created locally in `data/` (nothing of it is in git, only the scripts):
 | `raw/external/reservoirs_ch.csv` | Swiss reservoir levels (BFE, weekly) | `uv run python -m data.download_reservoirs` |
 | `processed/` | tables built from the raw data, e.g. `auctions_mFRR.parquet` | `uv run python -m src.data.data` |
 
-`data/export.ipynb` exports the day-ahead prices to CSV / Excel in `processed/`, to look at them outside Python.
 
 ## 3. Reproduce the results
 
@@ -137,7 +136,6 @@ Rule everywhere: an auction may only use results already published at its gate c
 | `models/lgbm.py` | LightGBM quantile models, final inputs and parameters | `walk_forward_lgbm_selected` |
 | `models/parallel.py` | walk-forward on several cores, one job per month | `walk_forward_parallel` |
 | `models/predict.py` | runs both final models and saves their predictions in `results/` | `load_predictions` |
-| `models/tuning.py` | helpers of the LightGBM tuning and selection tables | `make_factory`, `pinball_table` |
 | `models/calibration.py` | share of prices below each predicted quantile | `observed_frequency` |
 | `models/bidding.py` | revenue of a bid (accepted at or below the marginal price), one- and two-step strategies | `paid`, `revenue_share`, `two_step` |
 | `models/factor.py` | factor rule: last price × a factor chosen on past months | `factor_bids`, `best_factor` |
@@ -145,7 +143,7 @@ Rule everywhere: an auction may only use results already published at its gate c
 | `models/rl_bidder.py` | RL bidder (contextual bandit) for the weekly auctions | `rl_bid` |
 | `evaluation/evaluation.py` | metrics, monthly walk-forward splits, evaluator, prediction validator | `Evaluator`, `WalkForwardSplitter`, `to_contract` |
 | `evaluation/analysis.py` | errors auction by auction, paired differences, block bootstrap | `compare_models`, `per_auction_errors` |
-| `utils.py` | small helpers of the notebooks (tables, plots, RL loops), grouped by notebook | |
+| `utils.py` | small helpers of the notebooks (selection and tuning tables, the tuning settings, plots, factor and RL loops), grouped by notebook | `make_factory`, `pinball_table` |
 
 ## External libraries and data
 
