@@ -1,4 +1,4 @@
-"""Factor baseline: the bidding rule used in practice by Carina Power.
+"""Factor baseline: a simple rule of thumb that bids a share of the last known price.
 
     bid = last known price x f
 

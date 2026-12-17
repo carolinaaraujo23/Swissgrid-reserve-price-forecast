@@ -7,6 +7,9 @@ Predictions of the models. The parquet files are **not in git** (`*.parquet` is 
 | File | What | How to get it |
 |---|---|---|
 | `quantiles_<period>_<model>.parquet` | predictions of the final models, `period` = `valid` (2022–2024) or `test` (2025 → end of the data), `model` = `lgbm` or `ridge` | `uv run python -m src.models.predict` (several minutes) |
+| `predictions_<model>.parquet`, `metrics_<model>.parquet` | test predictions in the contract format below, and their metrics per freq × direction | `uv run python -m src.models.<model>` |
+| `bids_factor.parquet` | one row per auction × way of bidding (factor rules and quantile bids), validation from Feb. 2022 and test: bid and marginal price (CHF/MW), revenue of 1 MW (`paid`, CHF) | run `notebooks/factor.ipynb` |
+| `revenue_factor.parquet` | revenue, perfect revenue (CHF) and their ratio `share`, per period × way of bidding × freq × direction | run `notebooks/factor.ipynb` |
 
 Each `quantiles_*` file has one row per auction (daily and weekly, upwards and downwards), with `y` (the actual
 log10 marginal price), the predicted quantiles `p5_<model>` … `p50_<model>` and `p90_<model>`, `pred_<model>` and

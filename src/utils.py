@@ -22,7 +22,7 @@ def shade_periods(ax, end, val_start="2022-01-01", test_start="2025-01-01"):
     ax.axvspan(test_start, end, color="grey", alpha=0.25, label="test")
 
 
-# --- used in model_comparison.ipynb ----------------------------------------------------------------------
+# --- used in forecast_evaluation.ipynb ----------------------------------------------------------------------
 
 def compare(err, model_a, model_b, metric="abs_err", label=None, names=None):
     """compare_models (src/evaluation/analysis.py), with a label and the winner written with `names`

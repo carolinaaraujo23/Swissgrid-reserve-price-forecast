@@ -1,11 +1,10 @@
-"""Analysis of the forecast errors, auction by auction (notebooks/model_comparison.ipynb).
+"""Analysis of the forecast errors, auction by auction (notebooks/forecast_evaluation.ipynb).
 
 The Evaluator (src/evaluation/evaluation.py) gives one score per freq x direction. These functions keep one row
 per auction, to compare two models on the same auctions and to say whether the difference is significant:
 
     errors = per_auction_errors({"lgbm": c1, "ridge": c2}, auctions)   # contract predictions of each model
     compare_models(errors, "lgbm", "ridge", metric="pinball_q10")       # A - B, 95% interval, winner
-    worst_n(errors, "lgbm")                                             # largest errors, with the other models
 
 Significance: the errors of auctions close in time move together (same day, same regime), so the auctions are not
 independent. block_bootstrap_ci resamples whole blocks (delivery days for the daily auctions, months for the
@@ -78,20 +77,6 @@ def block_bootstrap_ci(diff, value="diff", block_col="date", group_cols=("freq",
                      "n": len(g), "n_blocks": B,
                      "significant": (hi < 0) or (lo > 0)})
     return pd.DataFrame(rows)
-
-
-def worst_n(errors, model, n=20, by_group=True):
-    """The n largest absolute errors of `model` (per freq × direction by default, otherwise the worst would all be
-    daily auctions), with the error of every model on the same auctions (err_<model>)."""
-    e = errors[errors["model"] == model]
-    if by_group:
-        # sort then keep the n first of each group (groupby.apply would drop freq and direction)
-        top = e.sort_values("abs_err", ascending=False).groupby(["freq", "direction"]).head(n)
-    else:
-        top = e.nlargest(n, "abs_err")
-    others = errors.pivot(index="auction_id", columns="model",
-                          values="err").add_prefix("err_")
-    return top.merge(others, on="auction_id", how="left")
 
 
 def compare_models(errors, model_a, model_b, metric="abs_err"):

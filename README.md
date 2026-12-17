@@ -10,7 +10,8 @@ with the last known price), and a bidder offers one of these quantiles. On the w
 reinforcement-learning bidder that learns directly what to bid is compared with this forecast-based bid.
 
 This README explains how to **install the project and reproduce every result**. The method (protocol, models,
-inputs, bidding) is in [METHOD.md](METHOD.md); each folder has its own README.
+inputs, bidding) is in [METHOD.md](METHOD.md); the predictions and their contract are described in
+[results/README.md](results/README.md).
 
 ## 1. Install
 
@@ -41,7 +42,16 @@ uv run python -m data.download_day_ahead     # Swiss day-ahead prices -> data/ra
 uv run python -m data.download_reservoirs    # Swiss reservoir levels -> data/raw/external/reservoirs_ch.csv
 ```
 
-Details in [data/README.md](data/README.md).
+What is created locally in `data/` (nothing of it is in git, only the scripts):
+
+| path | what | how to get it |
+|---|---|---|
+| `raw/offers/` | Swissgrid reserve offers from Carina Power (`auction_type=…/year=…/data.parquet`) | download with the link of the project description, then unpack here |
+| `raw/external/day_ahead_ch.parquet` | Swiss day-ahead prices (Energy-Charts, hourly) | `uv run python -m data.download_day_ahead` |
+| `raw/external/reservoirs_ch.csv` | Swiss reservoir levels (BFE, weekly) | `uv run python -m data.download_reservoirs` |
+| `processed/` | tables built from the raw data, e.g. `auctions_mFRR.parquet` | `uv run python -m src.data.data` |
+
+`data/export.ipynb` exports the day-ahead prices to CSV / Excel in `processed/`, to look at them outside Python.
 
 ## 3. Reproduce the results
 
@@ -52,14 +62,16 @@ In this order:
 | 1. predictions of the final models (validation and test, every quantile) | `uv run python -m src.models.predict` | a few minutes | `results/quantiles_<period>_<model>.parquet` |
 | 2. tests | `uv run pytest` | seconds | — |
 | 3. deliverable files of the test period | `uv run python -m src.models.baseline`<br>`uv run python -m src.models.ridge`<br>`uv run python -m src.models.lgbm` | a few minutes | `results/predictions_<model>.parquet`, `results/metrics_<model>.parquet` |
-| 4. notebooks, in the order of [notebooks/README.md](notebooks/README.md) | `uv run jupyter lab` | see below | figures in `figures/` |
+| 4. notebooks, in the order of section 5 | `uv run jupyter lab` | see below | figures in `figures/` |
 
-- The notebooks that compare, bid or use reinforcement learning (`model_comparison`, `quantile_bidding`,
-  `carina_comparison`, `lgbm_demand_whatif`, `rl_bidding`) read the predictions of step 1 and run in minutes.
+- The notebooks that evaluate, bid or use reinforcement learning (`forecast_evaluation`, `quantile_bidding`,
+  `factor`, `lgbm_demand_whatif`, `rl_bidding`) read the predictions of step 1 and run in minutes.
 - The selection notebooks (`ridge`, `lgbm`, `lgbm_external`, `lgbm_tuning`) rerun their walk-forwards and take
   longer.
-- LightGBM samples auctions and inputs at random, so its numbers can move slightly from one run to the next
-  (below about 0.5% of the loss); the reinforcement-learning results use fixed random seeds.
+- LightGBM samples auctions and inputs at random, with its fixed default seeds and one thread per model: rerunning
+  gives exactly the same numbers on the same machine. The library versions are pinned (`uv.lock`), but LightGBM is
+  compiled code, so on another operating system or processor the numbers can differ slightly (below about 0.5% of
+  the loss), without changing any conclusion. The reinforcement-learning results use fixed random seeds.
 
 ## 4. Rules every result follows
 
@@ -81,12 +93,59 @@ The tests check these rules (for example: perturbing future results must not cha
 
 | folder | content |
 |---|---|
-| [`data/`](data/README.md) | raw and processed data (git-ignored), download scripts of the external data |
-| [`src/`](src/README.md) | all the code: data, features, models (forecast and bidding), evaluation; `utils.py` for the notebooks |
-| [`notebooks/`](notebooks/README.md) | analysis notebooks, in reading order; they import their code from `src/` |
+| `data/` | raw and processed data (git-ignored, section 2), download scripts of the external data |
+| `src/` | all the code: data, features, models (forecast and bidding), evaluation; the notebooks only import from here |
+| `notebooks/` | analysis notebooks, in the reading order below |
 | `tests/` | unit tests (`uv run pytest`); tests that need the raw data are skipped without it |
-| [`results/`](results/README.md) | predictions (git-ignored) and the prediction contract |
-| [`figures/`](figures/README.md) | figures of the report, saved by the notebooks |
+| [`results/`](results/README.md) | predictions and bids (git-ignored) and the prediction contract |
+| `figures/` | figures of the report, saved by the notebooks (rerun a notebook to recreate its figures) |
+
+### Notebooks
+
+Start Jupyter from the repository root (`uv run jupyter lab`). Suggested reading order:
+
+| # | notebook | question |
+|---|---|---|
+| 1 | `data_exploration.ipynb` | what in the data shapes how we model and bid |
+| 2 | `ridge.ipynb` | Ridge model: inputs and penalty chosen on validation 2022–2024 |
+| 3 | `lgbm.ipynb` | LightGBM quantile model: inputs chosen on validation |
+| 4 | `lgbm_external.ipynb` | do day-ahead prices or reservoir levels help LightGBM? |
+| 5 | `lgbm_tuning.ipynb` | LightGBM hyperparameters |
+| 6 | `forecast_evaluation.ipynb` | choice of the final model (validation), then the test period: how good, significant, which inputs it uses |
+| 7 | `quantile_bidding.ipynb` | which forecast quantile to bid to earn the most |
+| 8 | `factor.ipynb` | our quantile bids against factor rules (a share of the last known or predicted price) |
+| 9 | `carina_comparison.ipynb` | first version of the factor comparison, replaced by `factor.ipynb` |
+| 10 | `lgbm_demand_whatif.ipynb` | how much better if the demanded volume were known in advance |
+| 11 | `rl_bidding.ipynb` | can a reinforcement-learning bidder beat simple rules on the weekly auctions? |
+
+### Code (`src/`)
+
+```
+data (auction table) → features (inputs known before the gate closure) → models (forecast, then bid) → evaluation
+```
+
+Rule everywhere: an auction may only use results already published at its gate closure (`avail = gc + 2 h`).
+
+| file | what | main functions |
+|---|---|---|
+| `data/data.py` | auction table: one row per auction, built from the raw offers | `build_auctions`, `prepare_auctions` |
+| `features/lags.py` | last price of the same series already published | `LeakageSafeLag` |
+| `features/build_features.py` | inputs from past auctions: lags, rolling statistics, calendar, other direction, weekly price, volumes bought | `build_features`, `add_model_features` |
+| `features/external.py` | Swiss day-ahead prices and reservoir levels, from their publication time | `add_day_ahead_features`, `add_reservoir_features` |
+| `models/baseline.py` | last known price of the same series | `PreviousKnownAuctionBaseline` |
+| `models/ridge.py` | Ridge model, final inputs and penalty | `walk_forward_ridge_selected` |
+| `models/lgbm.py` | LightGBM quantile models, final inputs and parameters | `walk_forward_lgbm_selected` |
+| `models/parallel.py` | walk-forward on several cores, one job per month | `walk_forward_parallel` |
+| `models/predict.py` | runs both final models and saves their predictions in `results/` | `load_predictions` |
+| `models/tuning.py` | helpers of the LightGBM tuning and selection tables | `make_factory`, `pinball_table` |
+| `models/calibration.py` | share of prices below each predicted quantile | `observed_frequency` |
+| `models/bidding.py` | revenue of a bid (accepted at or below the marginal price), one- and two-step strategies | `paid`, `revenue_share`, `two_step` |
+| `models/factor.py` | factor rule: last price × a factor chosen on past months | `factor_bids`, `best_factor` |
+| `models/bidders.py` | weekly table for the RL bidders, their score and two hindsight ceilings | `weekly_auctions`, `share` |
+| `models/rl_bidder.py` | RL bidder (contextual bandit) for the weekly auctions | `rl_bid` |
+| `evaluation/evaluation.py` | metrics, monthly walk-forward splits, evaluator, prediction validator | `Evaluator`, `WalkForwardSplitter`, `to_contract` |
+| `evaluation/analysis.py` | errors auction by auction, paired differences, block bootstrap | `compare_models`, `per_auction_errors` |
+| `utils.py` | small helpers of the notebooks (tables, plots, RL loops), grouped by notebook | |
 
 ## External libraries and data
 

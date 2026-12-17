@@ -92,9 +92,6 @@ def test_bootstrap_ci_contains_true_mean():
     assert ci["n"] == 1800 and ci["n_blocks"] == 300
 
 
-# --- worst_n --------------------------------------------------------------------------
-
-
 # --- compare_models -----------------------------------------------------------------------
 
 def test_compare_models_winner_and_relative_change(errors):

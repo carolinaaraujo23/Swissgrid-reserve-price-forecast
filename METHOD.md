@@ -49,8 +49,9 @@ Procedure, the same for both models and done separately for each frequency:
    best value of each parameter would mostly fit the noise of the validation period.
 6. Bid quantile: chosen on the revenue (see Bidding).
 
-Noise: LightGBM samples auctions and inputs at random (`subsample`, `colsample_bytree`), so differences below about
-0.5% of the loss are within its run-to-run noise. Several kept changes are that small (the day-ahead inputs,
+Noise: LightGBM samples auctions and inputs at random (`subsample`, `colsample_bytree`). Its default seeds are fixed,
+so a rerun on the same machine gives exactly the same numbers, but another seed or another machine (operating system,
+processor) would move them slightly: differences below about 0.5% of the loss are within this noise. Several kept changes are that small (the day-ahead inputs,
 `subsample = 0.6`, the 24-month weighting): they are kept to apply the same rule to every choice, and their effect
 on the forecasts is negligible.
 
@@ -149,7 +150,7 @@ times the last known price; its context is how that price had just moved (fell /
 average reward of each (context, factor). Two versions: *real RL* learns only from its own accepted or rejected
 bids; the *full-information learner* uses the published price to learn about every factor at once. Its settings
 are chosen per direction on validation; it is compared, 1 MW and a rejected bid earning nothing, with LightGBM's
-weekly p5 bid, Carina Power's factor rule (`src/models/factor.py`) and the last known price. Code:
+weekly p5 bid, the factor rule (`src/models/factor.py`) and the last known price. Code:
 `src/models/rl_bidder.py`, `src/models/bidders.py`.
 
 ## Tried and not kept
@@ -160,7 +161,6 @@ weekly p5 bid, Carina Power's factor rule (`src/models/factor.py`) and the last 
 | day-ahead prices for the Ridge | `ridge.ipynb` | worse in daily, no gain in weekly: their relation with the price is not linear |
 | supply ratio, gaps to rolling means, holiday share | `lgbm.ipynb`, `ridge.ipynb` | no gain, or removed in the second pass |
 | shorter training windows, stronger recent weighting | `lgbm_tuning.ipynb` | worse, except a 24-month half-life in weekly |
-| rolling recalibration of the quantiles | `quantile_bidding.ipynb`, Future work | better calibration, no more revenue |
 | linear quantile regression, two-stage model for price jumps | `quantile_bidding.ipynb`, Future work | tried on an earlier model, no gain over LightGBM |
 | volume demanded by Swissgrid | `lgbm_demand_whatif.ipynb` | what-if only: known after the gate closure |
 | choosing the weekly quantile with the fallback to daily | `quantile_bidding.ipynb`, Future work | same choice on validation; a higher quantile would have paid more on test |
